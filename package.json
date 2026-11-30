@@ -1,0 +1,56 @@
+{
+  "name": "magpie-workbuddy-24h-window",
+  "version": "0.2.0",
+  "description": "WorkBuddy 国内版 deepseek-v4.1-flash 的 24h / 2 亿 token 窗口：每个账号何时开窗、何时重置、已用多少",
+  "type": "module",
+  "main": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "window.mjs",
+    "snapshot.mjs",
+    "publish.mjs",
+    "page",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "verify": "node verify.mjs",
+    "smoke": "node smoke.mjs",
+    "test:render": "node render-check.mjs"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "workbuddy",
+    "magpie",
+    "magpie-plugin",
+    "magpie-page"
+  ],
+  "license": "MIT",
+  "author": "FuchaZ",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FuchaZ/magpie-workbuddy-24h-window.git"
+  },
+  "homepage": "https://github.com/FuchaZ/magpie-workbuddy-24h-window#readme",
+  "bugs": {
+    "url": "https://github.com/FuchaZ/magpie-workbuddy-24h-window/issues"
+  },
+  "magpie": {
+    "page": {
+      "title": "WorkBuddy 24h 窗口",
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "titles": {
+        "zh": "WorkBuddy 24h 窗口",
+        "zh-TW": "WorkBuddy 24h 視窗"
+      }
+    },
+    "permissions": [],
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNCIgZmlsbD0iIzFmNmZlYiIvPgogIDxjaXJjbGUgY3g9IjMyIiBjeT0iMzIiIHI9IjE4IiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMy41IiBzdHJva2Utb3BhY2l0eT0iMC4zNSIvPgogIDxwYXRoIGQ9Ik0zMiAxNGExOCAxOCAwIDAgMSAwIDM2IiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMy41IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIzMiIgY3k9IjMyIiByPSIzLjUiIGZpbGw9IiNmZmYiLz4KICA8cGF0aCBkPSJNMzIgMzJWMjAiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc+Cg==",
+    "summary": {
+      "en": "WorkBuddy 24h token window: when each account's 2e8/24h window resets, tokens and credits used",
+      "zh": "WorkBuddy 24h token 窗口：每个账号 2 亿/24 小时何时重置、已用多少 token 与积分"
+    }
+  }
+}

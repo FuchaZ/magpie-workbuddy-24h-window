@@ -1,0 +1,4 @@
+# 统一换行，避免 Windows 检出时把 mjs/css/html 变成 CRLF 混进 diff
+* text=auto eol=lf
+*.png binary
+*.jpg binary

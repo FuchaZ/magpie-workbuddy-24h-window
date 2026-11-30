@@ -1,0 +1,8 @@
+# 运行时产物：宿主每次启动都会重写，不进仓库
+page/data.js
+
+# 依赖与系统文件
+node_modules/
+.DS_Store
+Thumbs.db
+*.log

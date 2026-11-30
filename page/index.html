@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WorkBuddy 24h 窗口</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- magpie 沙箱页：connect-src 'none'，页面不能 fetch、不能连 127.0.0.1。
+       数据由宿主写进同源的 data.js，app.js 用 <script src> 加载它。 -->
+  <script src="_magpie/bridge.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="wbw">
+    <header class="wbw-head">
+      <div>
+        <h1>WorkBuddy 24h 窗口</h1>
+        <p class="wbw-sub">deepseek-v4.1-flash · 每个账号 2 亿 token / 24 小时</p>
+      </div>
+      <div class="wbw-actions">
+        <span class="wbw-updated" id="updated">—</span>
+        <button type="button" id="toggleMode" class="wbw-btn wbw-btn-mode">显示：已用</button>
+        <button type="button" id="refresh" class="wbw-btn">刷新</button>
+      </div>
+    </header>
+
+    <p class="wbw-note" id="note"></p>
+
+    <div class="wbw-list" id="list" aria-live="polite">
+      <p class="wbw-empty">正在读取…</p>
+    </div>
+
+    <footer class="wbw-foot">
+      <span id="src"></span>
+      <span class="wbw-tip">窗口以官方 429 里给出的重置时间为准；未被打断时从窗口内第一个成功请求起算 24 小时。</span>
+    </footer>
+  </main>
+</body>
+</html>
