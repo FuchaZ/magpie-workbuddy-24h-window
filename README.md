@@ -9,6 +9,8 @@
 - 窗口内**已经用了多少积分**（只统计 deepseek-v4.1-flash）
 - 已被官方限流（429）的账号，标出「已限流」，并按官方给的重置时间倒计时
 - 点右上角按钮，可在**已用 / 剩余**两种视角间切换（会记住你的选择）
+- **账号名一键打码**：点「账号：显示 / 已打码」切换，规则与 magpie 原生的
+  「隐藏账号」（Settings › Privacy）完全一致，并共用同一个开关状态
 - 账号顺序跟随 magpie 供应商页里拖动账号的顺序
 
 ## 为什么需要它
@@ -86,6 +88,14 @@ magpie plugin add /path/to/magpie-workbuddy-24h-window
 「已安装」列表里显示的那句「为侧边栏添加一个页面，不读取 magpie 的任何内容」
 是 magpie 按插件类型**自动生成**的，插件无法改写（`plugins.js` 的 `pageLine`）。
 `package.json` 的 `magpie.summary` 只影响「发现」页的卡片文案。
+
+## 打码与 magpie 原生一致
+
+打码不是另起规则，而是照搬 magpie 的 `hideAccounts`（Settings › Privacy）：
+
+- 字符逐个换成 `•`，邮箱保留 `@` 和 `.`
+- 状态写在同一个 `localStorage` 键 `magpie.maskEmails`
+- 在 magpie 设置里开关「隐藏账号」，本页会跟着变；反过来也一样
 
 ## 自检
 

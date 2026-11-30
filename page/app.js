@@ -46,13 +46,39 @@
     return e;
   }
 
+  // ---- 账号打码 ----
+  // 与 magpie 原生「隐藏账号」（Settings › Privacy 的 Hide accounts，
+  // app.js 的 hideAccounts）同一套规则：字符逐个换成 •，邮箱保留 @ 和 .。
+  // 状态也用同一个 localStorage 键，所以在别处打开/关闭，这里跟着变。
+  const MASK_KEY = "magpie.maskEmails";
+  let masked = false;
+  try {
+    masked = localStorage.getItem(MASK_KEY) === "1";
+  } catch {}
+
+  // dots 是 magpie 原生 dots() 的同一做法：地址留下 @ 与 .，其余成 •
+  const dots = (s) => String(s).replace(/\S/g, "•");
+
+  // 显示一个账号名：打码时按原生规则遮盖
+  const showName = (name) => (masked ? dots(name) : name);
+
+  // magpie 在另一个窗口/页面改了开关：storage 事件同步过来
+  addEventListener("storage", (e) => {
+    if (e.key !== MASK_KEY) return;
+    const on = e.newValue === "1";
+    if (on === masked) return;
+    masked = on;
+    paintMaskButton();
+    if (window.__WB24H__) render(window.__WB24H__);
+  });
+
   function card(acc) {
     const w = acc.window;
     const box = el("section", "wbw-card");
     const top = el("div", "wbw-card-top");
 
     const left = el("div", "wbw-card-id");
-    left.append(el("span", "wbw-name", acc.name));
+    left.append(el("span", "wbw-name", showName(acc.name)));
     if (!acc.known) left.append(el("span", "wbw-badge wbw-badge-warn", "不在登录表"));
     if (w && w.refused) left.append(el("span", "wbw-badge wbw-badge-full", "已限流"));
     top.append(left);
@@ -176,12 +202,37 @@
         else load();
       });
     }
+    // 打码开关：写回 magpie 用的同一个键，别处跟着变
+    const m = $("toggleMask");
+    if (m) {
+      paintMaskButton();
+      m.addEventListener("click", () => {
+        masked = !masked;
+        try {
+          localStorage.setItem(MASK_KEY, masked ? "1" : "0");
+        } catch {}
+        paintMaskButton();
+        if (window.__WB24H__) render(window.__WB24H__);
+        else load();
+      });
+    }
     // bridge 的主题就绪后再绘制一次，确保颜色变量已注入
     if (typeof magpie !== "undefined" && magpie.ready && magpie.ready.then) {
       magpie.ready.then(() => load()).catch(() => {});
     }
     start();
   });
+
+  // 按钮显示「当前状态」：打码时是「账号：已打码」
+  function paintMaskButton() {
+    const btn = $("toggleMask");
+    if (!btn) return;
+    btn.textContent = masked ? "账号：已打码" : "账号：显示";
+    btn.title = masked
+      ? "点击显示真实账号名（与 magpie 设置 › 隐私 的「隐藏账号」同一个开关）"
+      : "点击把账号名打码，方便截图（与 magpie 设置 › 隐私 的「隐藏账号」同一个开关）";
+    btn.classList.toggle("on", masked);
+  }
 
   // 按钮显示的是「切到什么」，还是「当前是什么」，这里用「当前」：
   // 已用模式显示「已用」，点击后切到剩余
@@ -197,11 +248,18 @@
       render,
       fmtTime,
       until,
+      dots,
       get mode() {
         return mode;
       },
       set mode(v) {
         mode = v;
+      },
+      get masked() {
+        return masked;
+      },
+      set masked(v) {
+        masked = !!v;
       },
     };
   }

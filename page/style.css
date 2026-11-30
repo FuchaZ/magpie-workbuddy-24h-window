@@ -77,6 +77,14 @@ body {
 }
 .wbw-btn-mode:hover { background: color-mix(in srgb, var(--wbw-ok) 18%, transparent); }
 
+/* 打码开关打开时用琥珀色，和「显示模式」区分开 */
+.wbw-btn-mode.on {
+  color: var(--wbw-hot);
+  border-color: color-mix(in srgb, var(--wbw-hot) 50%, transparent);
+  background: color-mix(in srgb, var(--wbw-hot) 14%, transparent);
+}
+.wbw-btn-mode.on:hover { background: color-mix(in srgb, var(--wbw-hot) 22%, transparent); }
+
 .wbw-note {
   margin: 10px 0 0;
   padding: 8px 11px;

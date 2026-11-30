@@ -47,6 +47,7 @@ const sandbox = {
   setInterval: () => 0,
   clearInterval: () => {},
   setTimeout: () => 0,
+  addEventListener: () => {},
   console,
 };
 sandbox.globalThis = sandbox;
@@ -103,6 +104,24 @@ for (const mode of ["used", "left"]) {
     check(`${a.name}：${vs.length} 个数值格，无省略号`, vs.length === 6 && !hasTrunc, `values=${JSON.stringify(vs)}`);
     check(`  ${a.name}：有积分与距离重置`, text.includes("已用积分") && text.includes("距离重置") && text.includes("下次重置"));
   }
+}
+
+// 打码：开启后账号名应当全部被 • 代替，且不再包含原名
+R.mode = "used";
+R.masked = true;
+console.log("\n=== 打码：开启 ===");
+for (const a of data.accounts) {
+  const node = R.card(a);
+  const text = flat(node);
+  const hidden = !text.includes(a.name) && text.includes(R.dots(a.name));
+  check(`${a.name} 已打码`, hidden, `text=${text.slice(0, 60)}`);
+  const vs = values(node);
+  check(`  ${a.name} 数字仍可见`, vs.length === 6 && vs.some((v) => /\d/.test(String(v))));
+}
+R.masked = false;
+console.log("\n=== 打码：关闭 ===");
+for (const a of data.accounts) {
+  check(`${a.name} 显示原名`, flat(R.card(a)).includes(a.name));
 }
 
 console.log(`\n结果：${ok} 通过，${bad} 失败`);
