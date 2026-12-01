@@ -31,90 +31,119 @@ export function resetOf(row) {
  * 归一个账号的窗口。
  * @param {Array} rows  该账号在 [now-2*SPAN, now] 的账本行
  * @param {number} now
- * @returns {null|{start,end,used,cap,pct,left,refused}}
+ * @returns {null|{start,end,used,cap,pct,left,refused,ended}}
+ *
+ * 返回值里：
+ *   - refused=true → 官方 429 仍在生效，窗口是满的
+ *   - ended=true   → 上一次窗口已经重置、但重置后还没发过请求（没有进行中的窗口）
+ *   - 两者都 false → 正常进行中的窗口
  */
 export function windowOf(rows, now = Date.now()) {
   const mine = (Array.isArray(rows) ? rows : []).filter((r) => r && at(r) > 0);
   if (!mine.length) return null;
 
-  // 官方 429 给出的 reset，是窗口的真正终点
-  const edges = [];
-  for (const r of mine) {
-    if (Number(r.status) !== 429) continue;
-    const t = resetOf(r);
-    if (Number.isFinite(t)) edges.push(t);
-  }
-  edges.sort((a, b) => a - b);
+  // 统一时间轴：429 与 200 交错处理。
+  //
+  // 关键点：一条 429 属于哪个窗口，由**它自己发生的时刻**决定，而不是拿它的
+  // reset 值去猜。旧版在 head() 里用「answered 行的时间」驱动切窗，一旦官方
+  // reset 到了却没有任何新请求，就永远切不过去，把上一窗口的整堆用量当成当前
+  // 窗口 —— 这正是「重置时间已到、进度条还满着」的来源。
+  const timeline = mine.slice().sort((a, b) => at(a) - at(b));
 
-  const answered = mine
-    .filter((r) => Number(r.status) === 200 && counted(r) >= 0 && at(r) > 0)
-    .sort((a, b) => at(a) - at(b));
-  if (!answered.length) return null;
+  let cur = null; // 由 200 开启的当前窗口
+  let closed = null; // 最近一次以官方 reset 收尾的窗口
+  // 记录所有「官方点名的窗口终点」，供最后判断是否仍在限流
+  let closedReset = NaN;
 
-  // head(from)：从 answered[from] 起往回推，得到它所在窗口的起点和已用量
-  const head = (from) => {
-    let start = null;
-    let used = 0;
-    let edge = 0;
-    for (let i = from; i < answered.length; i++) {
-      const r = answered[i];
-      const t = at(r);
-      while (edge < edges.length && edges[edge] <= t) {
-        start = null;
-        used = 0;
-        edge++;
-      }
-      if (start === null) start = t;
-      else if (t - start >= SPAN) {
-        start = t;
-        used = 0;
-      }
-      used += counted(r);
+  for (const r of timeline) {
+    const t = at(r);
+
+    // 固定 24h：当前窗口撑满 24h 就翻篇
+    if (cur && t - cur.start >= SPAN) {
+      closed = { start: cur.start, end: cur.start + SPAN, used: cur.used };
+      closedReset = NaN;
+      cur = null;
     }
-    return start === null ? null : { start, used };
-  };
 
-  // 找仍在进行中的那个窗口。逐行都试（旧版就是这样），因为一个 429 的 reset
-  // 能在一段连续会话的中间把窗口切开，跳着试会漏掉那个切点。
-  let w = null;
-  for (let i = 0; i < answered.length; i++) {
-    const h = head(i);
-    if (h === null) continue;
-    if (h.start + SPAN <= now) continue; // 已经过去，不是当前窗口
-    w = h;
-    break;
-  }
-  if (!w || !(w.start > 0)) return null;
+    if (Number(r.status) === 429) {
+      const e = resetOf(r);
+      // 没有 reset 文案、或文案里的 reset 已经不在这个 429 之后：不改变窗口
+      if (!Number.isFinite(e) || e <= t) continue;
+      if (cur) {
+        // 当前窗口被官方点名收尾：终点一律用官方给的 reset。
+        // 实测官方 reset 可能比「起点 + 24h」晚一两小时（166****2114 的
+        // 11-30 那轮：起点 13:47:36，推算终点 13:47:36，官方点名 15:39:25），
+        // 若在这里钳到 24h 内，就会出现「终点已过、却还在限流」的自相矛盾。
+        closed = { start: cur.start, end: e, used: cur.used };
+        closedReset = e;
+        cur = null;
+      } else if (closedReset !== e && (!closed || e > closed.end)) {
+        // 没有进行中的窗口、却撞了 429：窗口起点按 reset 回推。
+        //
+        // closedReset === e 表示这是同一轮限流的重复报错（客户端重试会连发
+        // 好几条），此时必须保留第一次记下的真实起点，不能让 e - SPAN 覆盖它。
+        closed = { start: e - SPAN, end: e, used: CAP };
+        closedReset = e;
+      }
+      continue;
+    }
 
-  const end = w.start + SPAN;
-  if (now >= end) return null;
-
-  // 官方拒绝仍在生效：窗口就是满的，且终点由官方点名，比推算更硬
-  let live = null;
-  for (const r of mine) {
-    if (Number(r.status) !== 429) continue;
-    const t = resetOf(r);
-    // 只认落在本窗口之内的那个 reset：窗口起点之前的 429 属于上一个窗口，
-    // 它的 reset 早已过去（或正好是本窗口的起点），拿来当终点会把一个
-    // 刚开窗、几乎没用的账号误判成满额。
-    if (!Number.isFinite(t) || t <= now || t <= w.start) continue;
-    if (live === null || t > live) live = t;
-  }
-
-  if (live !== null) {
-    return { start: live - SPAN, end: live, used: CAP, cap: CAP, pct: 100, left: 0, refused: true };
+    if (Number(r.status) === 200) {
+      if (!cur) cur = { start: t, used: 0 };
+      cur.used += counted(r);
+    }
   }
 
-  const used = Math.min(w.used, CAP);
-  return {
-    start: w.start,
-    end,
-    used,
-    cap: CAP,
-    pct: (used / CAP) * 100,
-    left: Math.max(0, CAP - used),
-    refused: false,
-  };
+  // 1) 有进行中的窗口（由重置后的成功请求开出来的）
+  if (cur) {
+    const end = cur.start + SPAN;
+    if (end <= now) {
+      // 窗口已到期，且没有更新的成功请求
+      return { start: cur.start, end, used: 0, cap: CAP, pct: 0, left: CAP, refused: false, ended: true };
+    }
+    const used = Math.min(cur.used, CAP);
+    return {
+      start: cur.start,
+      end,
+      used,
+      cap: CAP,
+      pct: (used / CAP) * 100,
+      left: Math.max(0, CAP - used),
+      refused: false,
+      ended: false,
+    };
+  }
+
+  // 2) 没有进行中的窗口：上一次窗口以官方 reset 收尾
+  if (Number.isFinite(closedReset) && closedReset > now) {
+    // reset 还没到 → 仍在限流，窗口是满的
+    return {
+      start: closed.start,
+      end: closed.end,
+      used: CAP,
+      cap: CAP,
+      pct: 100,
+      left: 0,
+      refused: true,
+      ended: false,
+    };
+  }
+
+  if (closed) {
+    // reset 已过且之后没有成功请求 → 窗口已重置，等第一次使用
+    return {
+      start: closed.start,
+      end: closed.end,
+      used: 0,
+      cap: CAP,
+      pct: 0,
+      left: CAP,
+      refused: false,
+      ended: true,
+    };
+  }
+
+  return null;
 }
 
 // 只保留某个模型的行（含 -sg 别名）

@@ -16,6 +16,7 @@
   "scripts": {
     "verify": "node verify.mjs",
     "smoke": "node smoke.mjs",
+    "test": "node test-window.mjs",
     "test:render": "node render-check.mjs"
   },
   "keywords": [

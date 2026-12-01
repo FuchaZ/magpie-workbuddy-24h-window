@@ -150,14 +150,15 @@ export function snapshot() {
     const w = windowOf(rows, now);
     const entry = acc.list.find((a) => a.name === name);
     const meta = rank.get(name);
-    // 只算这个窗口里的：成功的、且时间落在窗口起止之间
+    // 只算这个窗口里的：成功的、且时间落在窗口 [start, end) 之内。
+    // ended 的窗口表示「上一次已重置、还没开始用」，没有当前窗口的积分可算。
     let credits = 0;
     let creditsKnown = false;
-    if (w) {
+    if (w && !w.ended) {
       for (const r of rows) {
         if (Number(r.status) !== 200) continue;
         const t = Date.parse(r.t);
-        if (!Number.isFinite(t) || t < w.start || t > w.end) continue;
+        if (!Number.isFinite(t) || t < w.start || t >= w.end) continue;
         if (typeof r.credits === "number") {
           credits += r.credits;
           creditsKnown = true;
@@ -179,6 +180,7 @@ export function snapshot() {
             pct: w.pct,
             left: w.left,
             refused: w.refused,
+            ended: !!w.ended,
             credits: creditsKnown ? Number(credits.toFixed(2)) : null,
           }
         : null,
