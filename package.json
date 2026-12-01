@@ -1,6 +1,6 @@
 {
   "name": "magpie-workbuddy-24h-window",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "WorkBuddy 国内版 deepseek-v4.1-flash 的 24h / 2 亿 token 窗口：每个账号何时开窗、何时重置、已用多少",
   "type": "module",
   "main": "./index.mjs",

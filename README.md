@@ -11,7 +11,8 @@
 - 点右上角按钮，可在**已用 / 剩余**两种视角间切换（会记住你的选择）
 - **账号名一键打码**：点「账号：显示 / 已打码」切换，规则与 magpie 原生的
   「隐藏账号」（Settings › Privacy）完全一致，并共用同一个开关状态
-- 账号顺序跟随 magpie 供应商页里拖动账号的顺序
+- 账号顺序与 magpie 供应商页完全一致：被「设为首选」的账号固定排最前，其余
+  按供应商页里拖动账号的顺序排列
 
 ## 为什么需要它
 
@@ -34,7 +35,7 @@ if (win.refusedOnly) return null               // 没 429 → 什么都不显示
 
 | 用途 | 来源 |
 |---|---|
-| 有哪些账号、什么顺序 | `plugin-auth.json`（键为 `workbuddy` / `workbuddy#xxxxxx`）与 `logins.json`（`order` 字段） |
+| 有哪些账号、什么顺序 | `plugin-auth.json`（键为 `workbuddy` / `workbuddy#xxxxxx`）与 `logins.json`（`order` 字段 + `first` 首选标记） |
 | 用了多少 token | magpie 的 `usage.jsonl`，只数 `in + cache_read + out`（官方实测口径） |
 | 用了多少积分 | 同一份账本里的 `credits` 字段，只取落在当前窗口内的成功请求 |
 | 窗口何时重置 | 官方 429 里给出的时间；未被打断时，从窗口内第一个成功请求起算 24 小时 |

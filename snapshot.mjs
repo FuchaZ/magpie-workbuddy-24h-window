@@ -53,8 +53,15 @@ export function accounts() {
 }
 
 // accountOrder 读 magpie 的 logins.json，取 WorkBuddy 账号的展示顺序。
-// 那里 agent 为 "plugin:workbuddy" 的条目带 order（1 起），跟在供应商页拖动
-// 账号的顺序一致；没有 order 的排在最后。
+//
+// magpie 供应商页的顺序由两样东西共同决定：
+//   1. `first: true` —— 用户在「设为首选」里点中的那个账号，永远排最前，
+//      页面上带「首选」徽章；
+//   2. `order`（1 起）—— 其余账号按这个字段排，跟在供应商页拖动账号的顺序一致。
+// 只看 order 会漏掉首选：被设为首选的账号 order 未必是 1，于是本页的顺序
+// 会与供应商页错位（截图里 @ 在供应商页排第一、本页排第二就是这个原因）。
+//
+// 返回 Map<账号名, { order, first }>；order 为 null 表示没有该字段（排最后）。
 export function accountOrder() {
   const m = new Map();
   const p = firstFile("logins.json");
@@ -66,22 +73,34 @@ export function accountOrder() {
     return m;
   }
   if (!Array.isArray(rows)) return m;
-  for (const r of rows) {
-    if (!r || typeof r !== "object") continue;
-    const agent = String(r.agent || "");
-    // 插件化的 workbuddy 用 "plugin:workbuddy"；内置的用 "workbuddy"
-    if (agent !== "plugin:workbuddy" && agent !== "workbuddy") continue;
-    const user = typeof r.user === "string" ? r.user : "";
-    if (!user) continue;
-    const o = Number(r.order);
-    if (!Number.isFinite(o) || o <= 0) continue;
-    const prev = m.get(user);
-    if (prev === undefined || o < prev) m.set(user, o);
+
+  // 分两轮：先收内置的 "workbuddy"，再让插件化的 "plugin:workbuddy" 覆盖。
+  // 同一账号名可能两条都在（见 logins.json 里浮槎.Z 的记录），插件条目才是
+  // 当前生效的那个，用它的 order / first。
+  for (const wantPlugin of [false, true]) {
+    for (const r of rows) {
+      if (!r || typeof r !== "object") continue;
+      const agent = String(r.agent || "");
+      const isPlugin = agent === "plugin:workbuddy";
+      if (isPlugin !== wantPlugin) continue;
+      if (!isPlugin && agent !== "workbuddy") continue;
+
+      const user = typeof r.user === "string" ? r.user : "";
+      if (!user) continue;
+
+      const o = Number(r.order);
+      const order = Number.isFinite(o) && o > 0 ? o : null;
+      const first = r.first === true;
+
+      // 插件轮直接覆盖；内置轮只在该账号还没有任何记录时写入
+      if (wantPlugin || !m.has(user)) m.set(user, { order, first });
+    }
   }
   return m;
 }
 
-export function readLedger() {  const p = firstFile("usage.jsonl");
+export function readLedger() {
+  const p = firstFile("usage.jsonl");
   if (!p) return { file: null, rows: [] };
   const now = Date.now();
   const rows = [];
@@ -112,7 +131,7 @@ export function snapshot() {
   const acc = accounts();
   const led = readLedger();
   const now = Date.now();
-  const order = accountOrder();
+  const rank = accountOrder();
 
   const byName = new Map();
   for (const r of led.rows) {
@@ -130,6 +149,7 @@ export function snapshot() {
     const rows = byName.get(name) || [];
     const w = windowOf(rows, now);
     const entry = acc.list.find((a) => a.name === name);
+    const meta = rank.get(name);
     // 只算这个窗口里的：成功的、且时间落在窗口起止之间
     let credits = 0;
     let creditsKnown = false;
@@ -148,7 +168,8 @@ export function snapshot() {
       name,
       key: entry?.key || "",
       known: !!entry,
-      order: order.get(name) ?? 9999,
+      order: meta?.order ?? 9999,
+      first: !!meta?.first,
       window: w
         ? {
             start: w.start,
@@ -164,8 +185,13 @@ export function snapshot() {
       calls: rows.filter((r) => Number(r.status) === 200).length,
     });
   }
-  // 顺序跟 magpie 供应商里的账号顺序（logins.json 的 order），没有的排在后面
-  out.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  // 与 magpie 供应商页保持同一顺序：首选（first）永远排最前，其余按 order，
+  // 都没有的（例如只在账本里出现、登录表里查不到的）排最后，最后用名称兜底
+  // 保证顺序稳定。
+  const rankOf = (a) => (a.first ? 0 : 1);
+  out.sort(
+    (a, b) => rankOf(a) - rankOf(b) || a.order - b.order || a.name.localeCompare(b.name),
+  );
 
   return { now, cap: CAP, accountsFile: acc.file, ledgerFile: led.file, accounts: out };
 }
