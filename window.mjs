@@ -17,13 +17,32 @@ const at = (r) => {
 };
 const counted = (r) => (Number(r?.in) || 0) + (Number(r?.cache_read) || 0) + (Number(r?.out) || 0);
 
-// 从官方 429 的中文/英文文案里取 reset 时刻
+// 从 429 的文案里取 reset 时刻。
+//
+// 见过四种写法（都在真实响应里出现过）：
+//   上游中文   WorkBuddy: 您的使用量已超出频率限制，将在 2026-12-02 09:11:26 UTC+8 重置，…
+//   上游英文   … reset at 2026-12-02 09:11:26
+//   magpie 短路（英文，带完整偏移）
+//              workbuddy rests until 2026-12-02T09:11:26+08:00 (quota); no other account …
+//   magpie 短路（其它措辞）… until 2026-12-02T09:11:26+08:00 …
+//
+// 「magpie 短路」这一条很关键：本机 gateway 发现账号还在限流时根本不打上游，
+// 直接拿自己记的 reset 返回 429。不认这种写法，刷新就会报告「仍被限流但没有
+// 重置时间」，白丢一条本来已经拿到的信息。
 export function resetOf(row) {
   const text = String(row?.err ?? row?.error ?? row?.error_message ?? "");
-  let m = /将在\s*(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})/.exec(text);
-  if (!m) m = /reset at\s*(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})/.exec(text);
+  // 1) 带时区的 ISO 时刻（magpie 短路时给的就是这种）
+  let m = /(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})([+-]\d{2}:\d{2})\b/.exec(text);
+  if (m) {
+    const t = Date.parse(`${m[1]}T${m[2]}${m[3]}`);
+    if (Number.isFinite(t)) return t;
+  }
+  // 2) 不带时区的墙上时间：上游的文案一律是 UTC+8
+  m =
+    /将在\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(text) ||
+    /reset at\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(text);
   if (!m) return NaN;
-  const t = Date.parse(m[1].replace(" ", "T") + "+08:00");
+  const t = Date.parse(`${m[1]}T${m[2]}+08:00`);
   return Number.isFinite(t) ? t : NaN;
 }
 

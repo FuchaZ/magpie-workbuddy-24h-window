@@ -1,7 +1,7 @@
 {
   "name": "magpie-workbuddy-24h-window",
-  "version": "0.2.1",
-  "description": "WorkBuddy 国内版 deepseek-v4.1-flash 的 24h / 2 亿 token 窗口：每个账号何时开窗、何时重置、已用多少",
+  "version": "0.3.0",
+  "description": "WorkBuddy 国内版 deepseek-v4.1-flash 的 24h / 2 亿 token 窗口：每个账号何时开窗、何时重置、已用多少，并可一键给账号发请求刷新窗口",
   "type": "module",
   "main": "./index.mjs",
   "files": [
@@ -9,6 +9,9 @@
     "window.mjs",
     "snapshot.mjs",
     "publish.mjs",
+    "refresh.mjs",
+    "options.mjs",
+    "refresh-once.mjs",
     "page",
     "README.md",
     "LICENSE"
@@ -16,7 +19,9 @@
   "scripts": {
     "verify": "node verify.mjs",
     "smoke": "node smoke.mjs",
-    "test": "node test-window.mjs",
+    "refresh-once": "node refresh-once.mjs",
+    "test": "node test-window.mjs && node test-refresh.mjs",
+    "test:refresh": "node test-refresh.mjs",
     "test:render": "node render-check.mjs"
   },
   "keywords": [

@@ -27,11 +27,20 @@ const makeEl = (tag) => ({
 
 const nodes = {};
 const store = {};
+// 计时器表：页面的「每 30 秒刷新」在可见/隐藏之间的开合都记在这
+const intervals = new Map();
+let intervalSeq = 0;
+// 事件的监听表：可见性那条逻辑要靠它，自检里能手动触发
+const docHandlers = {};
 const document = {
   createElement: makeEl,
   getElementById: (id) => (nodes[id] ||= makeEl("div")),
   head: makeEl("head"),
-  addEventListener() {},
+  visibilityState: "visible",
+  addEventListener(type, fn) {
+    (docHandlers[type] ||= []).push(fn);
+  },
+  removeEventListener() {},
 };
 const window = { addEventListener() {}, location: { href: "http://test/" } };
 window.window = window;
@@ -46,8 +55,15 @@ const sandbox = {
     },
   },
   fetch: () => Promise.reject(new Error("页面不该发网络请求")),
-  setInterval: () => 0,
-  clearInterval: () => {},
+  // 记录计时器的建立与清除：可见性那条逻辑（隐藏停表、回来重开）要靠它断言
+  setInterval: (fn, ms) => {
+    const id = ++intervalSeq;
+    intervals.set(id, { fn, ms });
+    return id;
+  },
+  clearInterval: (id) => {
+    intervals.delete(id);
+  },
   // 同步回调：让 rAF/降级路径里的「滑到新宽度」在这轮卡就落地，断言才看得到目标值
   setTimeout: (fn) => {
     if (typeof fn === "function") fn();
@@ -143,6 +159,12 @@ for (const mode of ["used", "left"]) {
       continue;
     }
     check(`  ${a.name}：有积分与距离重置`, text.includes("已用积分") && text.includes("距离重置") && text.includes("下次重置"));
+    // 一键刷新按钮：只给登录表里认得的账号（野名字没有可发的 token）
+    check(
+      `  ${a.name}：刷新按钮${a.known ? "有" : "无"}`,
+      text.includes("刷新额度") === !!a.known,
+      `known=${a.known}`,
+    );
   }
 }
 
@@ -237,6 +259,29 @@ R.mode = "used";
     check("窗口转到已重置：不误报增量", findClass(endNode, "wbw-fill-delta").length === 0, flat(endNode).slice(0, 120));
     check("已重置：百分比归零", flat(endNode).includes("0.0%"));
   }
+}
+
+// ---- 可见性：只在看着这一页时才每 30 秒刷新 ----
+// 离开就停表（后台不空转），回来先立刻刷一次再重新计时。
+console.log("\n=== 可见性 ===");
+{
+  const before = intervals.size;
+  R.pageVisible = false;
+  R.onHidden();
+  check("隐藏后停表", intervals.size === 0, `仍有 ${intervals.size} 个计时器`);
+
+  R.pageVisible = true;
+  R.onShown();
+  check("回来后重新计时", intervals.size === 1, `计时器数 ${intervals.size}`);
+  const t = [...intervals.values()][0];
+  check("刷新间隔是 30 秒", t && t.ms === 30000, String(t && t.ms));
+
+  // 再隐藏一次：应当再次停表，而不是越积越多
+  R.onHidden();
+  check("再次隐藏仍然停表", intervals.size === 0, `计时器数 ${intervals.size}`);
+  R.onShown();
+  check("再次回来只有一个计时器", intervals.size === 1, `计时器数 ${intervals.size}`);
+  check("未知状态前后计时器没有泄漏", intervals.size <= before + 1, `${before} -> ${intervals.size}`);
 }
 
 console.log(`\n结果：${ok} 通过，${bad} 失败`);

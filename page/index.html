@@ -21,11 +21,13 @@
         <span class="wbw-updated" id="updated">—</span>
         <button type="button" id="toggleMask" class="wbw-btn wbw-btn-mode">账号：显示</button>
         <button type="button" id="toggleMode" class="wbw-btn wbw-btn-mode">显示：已用</button>
+        <button type="button" id="refreshAll" class="wbw-btn wbw-btn-refresh">全部刷新</button>
         <button type="button" id="refresh" class="wbw-btn">刷新</button>
       </div>
     </header>
 
     <p class="wbw-note" id="note"></p>
+    <p class="wbw-refresh-line" id="refreshLine" hidden></p>
 
     <div class="wbw-list" id="list" aria-live="polite">
       <p class="wbw-empty">正在读取…</p>
@@ -34,6 +36,7 @@
     <footer class="wbw-foot">
       <span id="src"></span>
       <span class="wbw-tip">窗口以官方 429 里给出的重置时间为准；未被打断时从窗口内第一个成功请求起算 24 小时。</span>
+      <span class="wbw-tip">「刷新额度」= 经本机 magpie gateway 给该账号发一条最小请求（max_tokens 1，约 1 个 token / 不到 1 积分）：已重置的账号立刻开窗计时，已限流的账号确认官方 reset 到没到。</span>
     </footer>
   </main>
 </body>

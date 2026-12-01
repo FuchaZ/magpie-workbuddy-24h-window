@@ -10,6 +10,16 @@
   let timer = null;
   let loadingScript = false;
 
+  // ---- 一键刷新 ----
+  // 页面发不了网络请求（CSP connect-src 'none'），所以「刷额度」只是往插件
+  // 自己的 options 里放一个信号（refreshId），由宿主读走并真发请求；
+  // 结果由宿主写进 data.js，页面重新加载它就看到。
+  let currentData = null; // 最近一次渲染用的快照（含 refresh 段）
+  const busy = new Map(); // 账号名（或 "*"）→ { id, at }：这次提交的 refreshId 与提交时刻
+  let quickPoll = null; // 点完按钮后的短轮询
+  const BUSY_MAX_MS = 3 * 60 * 1000; // 「忙」态最长保持 3 分钟，之后放开按钮
+  let quickPollLeft = 0;
+
   // 每 30 秒刷新时，「这期间新增的用量」用一段半透明的进度条标出来。
   // 为此要记住上一轮每个账号画到了哪里：窗口起点（翻篇就不算增量）、
   // 当前视角（切换已用/剩余时不做位移动画）和实际画出的百分比。
@@ -38,6 +48,13 @@
     const d = new Date(ms);
     const p = (x) => String(x).padStart(2, "0");
     return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+  // 只显示时刻（刷新结果就在刚刚，日期没意义）
+  const fmtClock = (ms) => {
+    if (!ms) return "刚刚";
+    const d = new Date(ms);
+    const p = (x) => String(x).padStart(2, "0");
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
   };
   const until = (ms) => {
     if (!ms) return "—";
@@ -80,6 +97,154 @@
     paintMaskButton();
     if (window.__WB24H__) render(window.__WB24H__);
   });
+
+  // ---- 一键刷新：提交信号 --------------------------------------------------
+  //
+  // 通道只有一个：magpie.options.set()。它把整个 options 对象写进 plugins.json，
+  // 宿主每 2 秒读一次，发现 refreshId 是新的就给对应账号发一条最小请求。
+  //
+  // options 是「整体替换」，所以提交时要把现有 options 读出来再合并，否则会
+  // 把用户在 plugins.json 里写的别的设置抹掉。
+  const bridge = () =>
+    typeof magpie !== "undefined" && magpie && magpie.options ? magpie.options : null;
+
+  let optionSeq = 0;
+  const nextId = () => {
+    optionSeq += 1;
+    // 时间戳 + 序号：同一毫秒连点两次也不会撞
+    return `${Date.now().toString(36)}-${optionSeq}`;
+  };
+
+  // 提交一次刷新请求。target 是账号名，或 "*" 表示全部。
+  async function requestRefresh(target) {
+    const api = bridge();
+    if (!api) {
+      fail("这个 magpie 版本没有选项通道，无法从这里触发刷新（需要 magpie 0.1.36xx 以上）。");
+      return false;
+    }
+    let existing = {};
+    try {
+      existing = (await api.get()) || {};
+    } catch {
+      // 读不到就当空的：写进去也不会比现在更糟
+      existing = {};
+    }
+    const id = nextId();
+    busy.set(target, { id, at: Date.now() });
+    paintRefreshButtons();
+    // 单卡按钮的「刷新中」是渲染时算出来的，所以这里要重画一次列表
+    // （同一份快照重画不会误报 30 秒增量，render-check 里有这条断言）
+    if (currentData) render(currentData);
+    try {
+      await api.set({
+        ...existing,
+        refreshId: id,
+        refreshTarget: target,
+        refreshAt: String(Date.now()),
+      });
+    } catch (e) {
+      busy.delete(target);
+      paintRefreshButtons();
+      fail(`提交刷新请求失败：${String((e && e.message) || e)}`);
+      return false;
+    }
+    // 宿主最多 2 秒开始发，再加一次请求的时间；这期间每 5 秒重载一次 data.js
+    startQuickPoll();
+    return true;
+  }
+
+  function startQuickPoll() {
+    quickPollLeft = 24; // 24 次 × 5 秒 = 最多盯 2 分钟
+    if (quickPoll) return;
+    quickPoll = setInterval(() => {
+      if (quickPollLeft-- <= 0 || !busy.size) {
+        stopQuickPoll();
+        return;
+      }
+      load(true);
+    }, 5000);
+  }
+
+  function stopQuickPoll() {
+    if (!quickPoll) return;
+    clearInterval(quickPoll);
+    quickPoll = null;
+    quickPollLeft = 0;
+  }
+
+  // 按钮上的状态：正在刷新的账号显示「刷新中…」，并且不可再点
+  const isBusy = (target) => busy.has(target);
+
+  function paintRefreshButtons() {
+    const all = $("refreshAll");
+    if (all) {
+      const on = isBusy("*");
+      all.textContent = on ? "全部刷新中…" : "全部刷新";
+      all.disabled = on;
+      all.title = on
+        ? "正在给所有账号各发一条最小请求"
+        : "给每个已知账号各发一条最小请求（每个账号约消耗 1 个 token）";
+    }
+  }
+
+  // 刷新结果的一句话总结，显示在列表上方
+  function refreshSummary(data) {
+    const r = data && data.refresh;
+    if (!r) return null;
+    const last = r.last && r.last.id ? r.last : null;
+    if (r.running) return { tone: "busy", text: "正在刷新…（宿主的请求还在路上）" };
+    if (!last && !r.interrupted) return null;
+    if (r.interrupted && !last) {
+      return { tone: "warn", text: "上次刷新被中断了（宿主在请求途中被重载）。再点一次即可。" };
+    }
+    const rs = Array.isArray(last.results) ? last.results : [];
+    if (!rs.length) return { tone: "warn", text: "上次刷新没有留下结果。" };
+    const good = rs.filter((x) => x && x.ok);
+    const refused = rs.filter((x) => x && x.kind === "refused");
+    const bad = rs.filter((x) => x && !x.ok && x.kind !== "refused");
+    const when = last.finishedAt ? fmtClock(last.finishedAt) : "刚刚";
+    const nameOf = (x) => showName(x.name || "?");
+    const bits = [];
+    if (good.length) bits.push(`${good.length} 个成功`);
+    if (refused.length) {
+      // 429 也是有用的结论：官方重置时间还没到。取最早的那个时刻 ——
+      // 那是最先有望解锁的。
+      const soon = refused
+        .map((x) => x.resetAt)
+        .filter((t) => typeof t === "number" && t > 0)
+        .sort((a, b) => a - b)[0];
+      bits.push(`${refused.length} 个仍被限流${soon ? `（最早 ${fmtTime(soon)} 重置）` : ""}`);
+    }
+    if (bad.length) {
+      const first = bad[0];
+      bits.push(
+        `${bad.length} 个失败：${nameOf(first)} ${String(first.error || "").slice(0, 60)}`,
+      );
+    }
+    return {
+      tone: bad.length ? "warn" : refused.length && !good.length ? "warn" : "ok",
+      text: `${when} 刷新：${bits.join("；")}`,
+    };
+  }
+
+  // 某张卡自己这次刷新的结果（做在卡片顶部的小字）
+  function cardRefreshNote(acc, data) {
+    const target = acc.name;
+    const mine = busy.get(target) || busy.get("*");
+    if (mine) return { tone: "busy", text: "刷新中…" };
+    const last = data && data.refresh && data.refresh.last;
+    if (!last || !Array.isArray(last.results)) return null;
+    const hit = last.results.find((x) => x && x.name === target);
+    if (!hit) return null;
+    if (hit.ok) return { tone: "ok", text: "刚刚刷新成功" };
+    if (hit.kind === "refused") {
+      return {
+        tone: "warn",
+        text: hit.resetAt ? `仍被限流，${fmtTime(hit.resetAt)} 重置` : "仍被限流",
+      };
+    }
+    return { tone: "bad", text: String(hit.error || "刷新失败").slice(0, 80) };
+  }
 
   function card(acc) {
     const w = acc.window;
@@ -128,6 +293,24 @@
       top.append(span);
     } else {
       top.append(el("span", "wbw-pct wbw-muted", "无进行中窗口"));
+    }
+
+    // ---- 单账号「刷新额度」----
+    // 只给登录表里认得的账号按钮：账本里冒出来的野名字没有可发的 token。
+    const note = cardRefreshNote(acc, currentData);
+    if (acc.known) {
+      const btn = el("button", "wbw-btn wbw-btn-mini", note && note.tone === "busy" ? "刷新中" : "刷新额度");
+      btn.type = "button";
+      btn.title = "给这个账号发一条最小的 deepseek-v4.1-flash 请求：已重置的立刻开窗计时，已限流的确认能否解锁（约消耗 1 个 token）";
+      if (note && note.tone === "busy") btn.disabled = true;
+      btn.addEventListener("click", () => {
+        requestRefresh(acc.name);
+      });
+      top.append(btn);
+    }
+    // 这轮的结论（成功 / 仍被限流并给出官方重置时间 / 失败原因）
+    if (note && note.tone !== "busy") {
+      top.append(el("span", "wbw-refresh-note wbw-refresh-" + note.tone, note.text));
     }
     box.append(top);
 
@@ -208,6 +391,7 @@
   }
 
   function render(data) {
+    currentData = data;
     const list = $("list");
     list.textContent = "";
     const accs = data.accounts || [];
@@ -219,20 +403,58 @@
     // 账号被删掉或改名后，别让旧状态一直留在表里
     const alive = new Set(accs.map((a) => a.name));
     for (const k of [...prevState.keys()]) if (!alive.has(k)) prevState.delete(k);
+
+    // 这一轮刷新的结论（成功几个 / 仍限流几个 / 谁失败了）
+    const sum = refreshSummary(data);
+    const line = $("refreshLine");
+    if (line) {
+      if (sum) {
+        line.textContent = sum.text;
+        line.className = "wbw-refresh-line wbw-refresh-" + sum.tone;
+        line.hidden = false;
+      } else {
+        line.textContent = "";
+        line.hidden = true;
+      }
+    }
+    // 清掉「忙」态要谨慎：刚点下按钮时，宿主还可能在 2 秒的轮询间隔里没读到
+    // 信号（甚至刚被重载、正在重新 publish），这时 data.js 里 running 是 false、
+    // last 也不是这次。若只看 running 就清，按钮会「点完立刻闪回可点」，
+    // 用户会以为没生效而连点，进而多扣额度。
+    //
+    // 因此只在三种情况下清：
+    //   1) 宿主明确报告这一轮已完成（id 是这次，且 finishedAt 有值）
+    //   2) 宿主报告这一轮被中断（宿主在请求途中被重载）
+    //   3) 兜底：提交后超过 BUSY_MAX_MS 仍无回音（宿主没开、或结果丢了）
+    const r = data.refresh || {};
+    const last = r.last && r.last.id ? r.last : null;
+    const done = last && last.finishedAt > 0 ? last.id : "";
+    const cut = r.interrupted ? r.interrupted.id : "";
+    for (const [target, mine] of [...busy.entries()]) {
+      if (mine.id === done || mine.id === cut || Date.now() - mine.at > BUSY_MAX_MS) {
+        busy.delete(target);
+      }
+    }
+    paintRefreshButtons();
+    if (!busy.size) stopQuickPoll();
+
     const stamp = new Date(data.now || Date.now());
     const p = (x) => String(x).padStart(2, "0");
     $("updated").textContent =
-      `更新于 ${p(stamp.getHours())}:${p(stamp.getMinutes())}:${p(stamp.getSeconds())} · 每 30 秒自动刷新`;
+      `更新于 ${p(stamp.getHours())}:${p(stamp.getMinutes())}:${p(stamp.getSeconds())} · 本页可见时每 30 秒刷新`;
     const note = $("note");
     note.textContent = "";
     note.style.display = "none";
     $("src").textContent = data.ledgerFile ? `账本：${data.ledgerFile}` : "未找到 usage.jsonl";
   }
 
-  // 重新加载 data.js：加一个时间戳绕开缓存
-  function load() {
+  // 重新加载 data.js：加一个时间戳绕开缓存。
+  // silent：短轮询期间宿主可能正在重载（写 options 会重载它），
+  // 这时取不到 data.js 是正常的，不该在页面上闪一条红字。
+  function load(silent) {
     if (loadingScript) return;
     loadingScript = true;
+    let failed = false;
     const old = document.getElementById("wbw-data");
     if (old) old.remove();
     const s = document.createElement("script");
@@ -241,13 +463,58 @@
     s.onload = () => {
       loadingScript = false;
       if (window.__WB24H__) render(window.__WB24H__);
-      else fail("数据文件是空的：插件宿主可能还没运行起来。");
+      else if (!silent) fail("数据文件是空的：插件宿主可能还没运行起来。");
     };
     s.onerror = () => {
       loadingScript = false;
-      fail("读不到 data.js：插件宿主还没写数据（打开本页会自动启动它，稍等再点刷新）。");
+      failed = true;
+      if (!silent) {
+        fail("读不到 data.js：插件宿主还没写数据（打开本页会自动启动它，稍等再点刷新）。");
+      }
     };
     document.head.append(s);
+  }
+
+  // 页面的可见性。magpie 的 bridge 会推 `visibility`（切到别的页面 / 切回来），
+  // 另外页面被真正遮住或最小化时，document 的 visibilityState 也会变 —— 两条都听。
+  //
+  // 目的：只在「用户正看着这一页」时才每 30 秒刷新；离开就停，回来先立刻刷一次。
+  // 这样后台不会空转，也不会让人看到一个停住不动的旧时间。
+  let pageVisible = true;
+  const nowVisible = () => pageVisible && document.visibilityState !== "hidden";
+
+  // 进入页面要立刻刷一次，但两条可见性来源（bridge 的 onVisibility 与
+  // document 的 visibilitychange）可能同时到达，magpie 从后台切回时两个都会响。
+  // 去抖：1.5 秒内只认第一次，避免同一时刻重复加载 data.js。
+  let lastShownAt = 0;
+  function onShown() {
+    const now = Date.now();
+    const again = now - lastShownAt < 1500;
+    lastShownAt = now;
+    // 每次重新进入本页（从别的页面切回来、窗口被重新打开、从后台回到前台）：
+    // 先立刻刷一次，别让人对着上一次的时间发呆；然后再按 30 秒节奏走。
+    if (!again) load(true);
+    restartTimer();
+  }
+
+  function onHidden() {
+    stopTimer();
+  }
+
+  function restartTimer() {
+    if (timer) clearInterval(timer);
+    timer = null;
+    if (!nowVisible()) return;
+    timer = setInterval(() => {
+      if (!nowVisible()) return; // 计时器万一在隐藏期间跑了，也别发请求
+      load(true);
+    }, POLL_MS);
+  }
+
+  function stopTimer() {
+    if (!timer) return;
+    clearInterval(timer);
+    timer = null;
   }
 
   function fail(msg) {
@@ -258,13 +525,21 @@
 
   function start() {
     load();
-    if (timer) clearInterval(timer);
-    timer = setInterval(load, POLL_MS);
+    restartTimer();
   }
 
   window.addEventListener("load", () => {
     const b = $("refresh");
-    if (b) b.addEventListener("click", load);
+    if (b) b.addEventListener("click", () => load());
+    // 全部刷新：给每个已知账号各发一条最小请求（串行，宿主侧有 1.2 秒间隔）
+    const all = $("refreshAll");
+    if (all) {
+      paintRefreshButtons();
+      all.addEventListener("click", () => {
+        if (isBusy("*")) return;
+        requestRefresh("*");
+      });
+    }
     // 已用 / 剩余 切换：点了就换模式并重画（数据还在 window.__WB24H__ 里）
     const t = $("toggleMode");
     if (t) {
@@ -297,6 +572,20 @@
     if (typeof magpie !== "undefined" && magpie.ready && magpie.ready.then) {
       magpie.ready.then(() => load()).catch(() => {});
     }
+    // bridge 的可见性推送：切到 magpie 别的页面时 visible=false，切回来 true
+    if (typeof magpie !== "undefined" && magpie && typeof magpie.onVisibility === "function") {
+      magpie.onVisibility((visible) => {
+        pageVisible = visible !== false;
+        if (pageVisible && document.visibilityState !== "hidden") onShown();
+        else onHidden();
+      });
+      if (magpie.visible === false) pageVisible = false;
+    }
+    // 浏览器自身的可见性：窗口最小化、被切走
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") onHidden();
+      else onShown();
+    });
     start();
   });
 
@@ -326,6 +615,15 @@
       fmtTime,
       until,
       dots,
+      refreshSummary,
+      cardRefreshNote,
+      requestRefresh,
+      get busy() {
+        return [...busy.keys()];
+      },
+      clearBusy() {
+        busy.clear();
+      },
       get mode() {
         return mode;
       },
@@ -337,6 +635,15 @@
       },
       set masked(v) {
         masked = !!v;
+      },
+      // 可见性那条逻辑：隐藏时停表，回来立刻刷一次并重新计时
+      onShown,
+      onHidden,
+      get pageVisible() {
+        return pageVisible;
+      },
+      set pageVisible(v) {
+        pageVisible = !!v;
       },
     };
   }

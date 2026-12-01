@@ -85,6 +85,54 @@ body {
 }
 .wbw-btn-mode.on:hover { background: color-mix(in srgb, var(--wbw-hot) 22%, transparent); }
 
+/* 「全部刷新」：主操作，用实心强调色；单卡的小按钮用描边，不抢进度条的视线 */
+.wbw-btn-refresh {
+  color: #fff;
+  border-color: transparent;
+  background: var(--wbw-ok);
+  font-weight: 600;
+}
+.wbw-btn-refresh:hover { background: color-mix(in srgb, var(--wbw-ok) 85%, #000); }
+.wbw-btn-refresh:disabled {
+  opacity: 0.55;
+  cursor: default;
+  transform: none;
+}
+
+.wbw-btn-mini {
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+  white-space: nowrap;
+  color: var(--wbw-ok);
+  border-color: color-mix(in srgb, var(--wbw-ok) 40%, transparent);
+  background: transparent;
+}
+.wbw-btn-mini:hover { background: color-mix(in srgb, var(--wbw-ok) 12%, transparent); }
+.wbw-btn-mini:disabled { opacity: 0.6; cursor: default; }
+
+/* 卡片顶部那行刷新结论：窄屏时自己换到下一行，不跟账号名挤 */
+.wbw-refresh-note {
+  font-size: 11px;
+  margin-left: auto;
+  max-width: 46%;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+/* 列表上方的一行总结 */
+.wbw-refresh-line {
+  margin: 10px 0 0;
+  padding: 7px 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  border: 1px solid var(--wbw-line);
+  background: var(--wbw-card);
+}
+.wbw-refresh-ok { color: var(--wbw-ok); }
+.wbw-refresh-warn { color: var(--wbw-hot); }
+.wbw-refresh-bad { color: var(--wbw-bad); }
+.wbw-refresh-busy { color: var(--wbw-muted); }
+
 .wbw-note {
   margin: 10px 0 0;
   padding: 8px 11px;
@@ -259,5 +307,7 @@ body {
 
 @media (max-width: 520px) {
   body { padding: 14px; }
+  .wbw-refresh-note { max-width: 100%; text-align: left; margin-left: 0; }
+  .wbw-card-top { flex-wrap: wrap; }
   .wbw-grid { grid-template-columns: repeat(2, 1fr); }
 }
