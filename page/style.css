@@ -134,12 +134,19 @@ body {
 }
 .wbw-badge-full { color: var(--wbw-bad); background: color-mix(in srgb, var(--wbw-bad) 12%, transparent); }
 .wbw-badge-warn { color: var(--wbw-hot); background: color-mix(in srgb, var(--wbw-hot) 12%, transparent); }
+/* 已重置、等待首次使用：中性色，不吓人也不显得还有额度在烧 */
+.wbw-badge-ended {
+  color: var(--wbw-muted);
+  background: color-mix(in srgb, var(--wbw-fg) 8%, transparent);
+  border-color: var(--wbw-line);
+}
 
 .wbw-pct { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 13px; }
 .wbw-pct-left { color: var(--wbw-ok); }
 .wbw-muted { color: var(--wbw-muted); font-weight: 400; font-size: 12px; }
 
 .wbw-bar {
+  position: relative;
   height: 6px;
   border-radius: 3px;
   margin: 9px 0 11px;
@@ -151,10 +158,66 @@ body {
   height: 100%;
   border-radius: 3px;
   background: var(--wbw-ok);
-  transition: width 0.35s ease;
+  /* 刷新时从上一轮的位置滑到新位置，而不是硬跳 */
+  transition: width 0.8s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 .wbw-fill.hot { background: var(--wbw-hot); }
 .wbw-fill.full { background: var(--wbw-bad); }
+
+/* 这 30 秒新增的那一段：叠在主进度条上，用「前景色斜纹 + 半透明」拉开对比。
+   不能用主条自己的绿/橙/红 —— 同色半透明叠在同色上等于没画（实测肉眼完全看不出）。
+   用 --wbw-fg 就自动跟着主题走：深色主题是亮斜纹，亮色主题是暗斜纹，两边都醒目。
+   故意比主条上下各多冒 1px：一眼看出「这块是新长出来的」。 */
+.wbw-fill-delta {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: 3px;
+  background-image:
+    repeating-linear-gradient(
+      -55deg,
+      color-mix(in srgb, var(--wbw-fg) 92%, transparent) 0 3px,
+      transparent 3px 8px
+    ),
+    color-mix(in srgb, var(--wbw-fg) 42%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--wbw-fg) 55%, transparent),
+    0 0 6px color-mix(in srgb, var(--wbw-fg) 35%, transparent);
+  transform-origin: left center;
+  animation: wbw-delta 3.2s ease-out both;
+}
+
+@keyframes wbw-delta {
+  /* 从旧位置「长出来」→ 停住让人看清 → 淡出。
+     之后完全隐形，不遮挡主进度条；下一轮刷新重画的副本会重新播一遍。 */
+  0% { transform: scaleX(0.04); opacity: 0; }
+  10% { transform: scaleX(1); opacity: 1; }
+  58% { transform: scaleX(1); opacity: 0.92; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+
+/* 百分比旁边短暂标出这段增量，1.6 秒后淡掉 */
+.wbw-delta-num {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wbw-ok);
+  animation: wbw-delta-num 1.8s ease-out both;
+}
+@keyframes wbw-delta-num {
+  0% { opacity: 0; transform: translateY(3px); }
+  16% { opacity: 1; transform: translateY(0); }
+  70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* 用户偏好减少动态效果：不播位移动画，增量段只留一层静态半透明 */
+@media (prefers-reduced-motion: reduce) {
+  .wbw-fill { transition: none; }
+  .wbw-fill-delta,
+  .wbw-delta-num { animation: none; }
+  .wbw-fill-delta { opacity: 0.7; }
+}
 
 .wbw-grid {
   display: grid;

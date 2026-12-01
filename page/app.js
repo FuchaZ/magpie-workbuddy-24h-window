@@ -10,6 +10,15 @@
   let timer = null;
   let loadingScript = false;
 
+  // 每 30 秒刷新时，「这期间新增的用量」用一段半透明的进度条标出来。
+  // 为此要记住上一轮每个账号画到了哪里：窗口起点（翻篇就不算增量）、
+  // 当前视角（切换已用/剩余时不做位移动画）和实际画出的百分比。
+  let prevState = new Map(); // name -> { start, used, mode, shown }
+
+  // 页面可能在很老的 WebView 里跑：没有 rAF 就退回 setTimeout
+  const raf =
+    typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+
   // 显示模式：已用（used）或剩余（left）。记在 localStorage，下次打开还是这个
   let mode = "used";
   try {
@@ -74,6 +83,12 @@
 
   function card(acc) {
     const w = acc.window;
+    // 窗口是否已经重置过：快照里明确算了（ended），或者快照本身过期了
+    // （宿主没在写、页面拿到了旧 data.js）而窗口终点已过、官方也不再限流。
+    // 后者用浏览器时间兜底，避免「重置时间已过、进度条还满着」。
+    const stale = !!w && !w.ended && !w.refused && w.end <= Date.now();
+    const ended = !!w && (w.ended || stale);
+
     const box = el("section", "wbw-card");
     const top = el("div", "wbw-card-top");
 
@@ -81,12 +96,36 @@
     left.append(el("span", "wbw-name", showName(acc.name)));
     if (!acc.known) left.append(el("span", "wbw-badge wbw-badge-warn", "不在登录表"));
     if (w && w.refused) left.append(el("span", "wbw-badge wbw-badge-full", "已限流"));
+    else if (ended) left.append(el("span", "wbw-badge wbw-badge-ended", "已重置"));
     top.append(left);
 
-    // 百分比与进度条都跟着 mode 走：已用看用了多少，剩余看还剩多少
+    // 百分比与进度条都跟着 mode 走：已用看用了多少，剩余看还剩多少。
+    // 已重置的窗口没有进行中的用量：已用视角是 0%，剩余视角是 100%（额度全在）。
+    // 不能一律归零 —— 那会让「剩余」视角把满额显示成 0%。
     const pct = w ? (mode === "left" ? Math.max(0, 100 - w.pct) : w.pct) : 0;
+    const shown = ended ? (mode === "left" ? 100 : 0) : pct;
+
+    // ---- 这 30 秒的增量 ----
+    // 只有「同一个窗口、同一个视角」下百分比的变化才算增量：
+    // 窗口翻篇（start 变了）或切换已用/剩余，都是另一套刻度，不能拿来相减。
+    const prev = prevState.get(acc.name);
+    const continuous =
+      !!prev && !!w && prev.start === w.start && prev.mode === mode && !ended;
+    const fromShown = continuous ? prev.shown : shown;
+    const shift = continuous ? shown - fromShown : 0;
+    // 已用视角是长出来，剩余视角是缩回去；两种都是这段时间被消耗掉的量
+    const grew = continuous && !w.refused && shift > 0.05;
+    const shrank = continuous && !w.refused && shift < -0.05;
+
     if (w) {
-      top.append(el("span", "wbw-pct" + (mode === "left" ? " wbw-pct-left" : ""), pct.toFixed(1) + "%"));
+      const span = el("span", "wbw-pct" + (mode === "left" ? " wbw-pct-left" : ""), shown.toFixed(1) + "%");
+      // 百分比后面短暂标出这段新增，1.5 秒后自己淡掉
+      if (grew || shrank) {
+        span.append(
+          el("span", "wbw-delta-num", (shift > 0 ? "+" : "−") + Math.abs(shift).toFixed(1) + "%"),
+        );
+      }
+      top.append(span);
     } else {
       top.append(el("span", "wbw-pct wbw-muted", "无进行中窗口"));
     }
@@ -94,21 +133,46 @@
 
     if (w) {
       const bar = el("div", "wbw-bar");
-      const cls =
-        mode === "left"
-          ? w.pct >= 99.5
-            ? " full"
-            : pct <= 20
+      const cls = ended
+        ? ""
+        : w.refused
+          ? " full"
+          : mode === "left"
+            ? shown <= 20
               ? " hot"
               : ""
-          : w.refused
-            ? " full"
-            : w.pct >= 80
+            : pct >= 80
               ? " hot"
               : "";
+      // 归零时老实画 0，不再用 0.6% 的下限硬撑一小截
+      const widthPct = (v) => (v <= 0 ? 0 : Math.max(0.6, Math.min(100, v)));
+
+      // 主进度条先按上一轮的位置画好，稍后（增量段先露出来）再过渡到新位置。
+      // 这样刷新时是「先看见新增的那一小段，再滑过去」，而不是硬跳。
       const fill = el("div", "wbw-fill" + cls);
-      fill.style.width = Math.max(0.6, Math.min(100, pct)) + "%";
+      fill.style.width = widthPct(fromShown) + "%";
       bar.append(fill);
+      if (fromShown !== shown) {
+        const to = widthPct(shown) + "%";
+        // 延迟 420ms：让增量段先独立可见，再滑到终点（与 .wbw-fill 的过渡时长配合）
+        (typeof setTimeout === "function" ? setTimeout : raf)(() => {
+          // 先读一次 offsetWidth，逼浏览器认下初始宽度，过渡才会真的播出来
+          void fill.offsetWidth;
+          fill.style.width = to;
+        }, 420);
+      }
+
+      // 增量那一段：叠在旧位置与新位置之间，前景色斜纹 + 半透明，
+      // 从 0 展开、停一拍、再淡掉
+      if (grew || shrank) {
+        const lo = Math.min(fromShown, shown);
+        const hi = Math.max(fromShown, shown);
+        const seg = el("div", "wbw-fill-delta");
+        seg.style.left = widthPct(lo) + "%";
+        seg.style.width = Math.max(0.4, hi - lo) + "%";
+        bar.append(seg);
+      }
+
       box.append(bar);
 
       const grid = el("div", "wbw-grid");
@@ -121,15 +185,25 @@
         cell(mode === "left" ? "剩余 token" : "已用 token", nfmt(mode === "left" ? w.left : w.used)),
         cell("上限", compact(w.cap)),
         cell("已用积分", w.credits == null ? "—" : nfmt(w.credits)),
-        cell("窗口开始", fmtTime(w.start)),
+        // 窗口开始时恢复「上一个」的起点没有意义：已重置的窗口下一次使用才开窗
+        cell(ended ? "上次开始" : "窗口开始", fmtTime(w.start)),
         // 拆成两格：合成一格时长文本会被列宽挤掉尾巴
-        cell("下次重置", fmtTime(w.end), w.refused ? "wbw-warn" : ""),
-        cell("距离重置", until(w.end), w.refused ? "wbw-warn" : ""),
+        cell(ended ? "上次重置" : "下次重置", fmtTime(w.end), w.refused ? "wbw-warn" : ""),
+        cell(ended ? "状态" : "距离重置", ended ? "等待首次使用" : until(w.end), w.refused ? "wbw-warn" : ""),
       );
       box.append(grid);
     } else {
       box.append(el("p", "wbw-none", "该账号最近 24 小时内没有成功调用，或窗口尚未开始。"));
     }
+
+    // 记下这一轮画到的位置，下一轮（30 秒后）拿它算增量
+    prevState.set(acc.name, {
+      start: w ? w.start : null,
+      used: w ? w.used : null,
+      mode,
+      shown,
+    });
+
     return box;
   }
 
@@ -142,6 +216,9 @@
     } else {
       for (const a of accs) list.append(card(a));
     }
+    // 账号被删掉或改名后，别让旧状态一直留在表里
+    const alive = new Set(accs.map((a) => a.name));
+    for (const k of [...prevState.keys()]) if (!alive.has(k)) prevState.delete(k);
     const stamp = new Date(data.now || Date.now());
     const p = (x) => String(x).padStart(2, "0");
     $("updated").textContent =

@@ -28,18 +28,44 @@ check("读到登录表", !!s.accountsFile, String(s.accountsFile));
 
 for (const a of s.accounts) {
   const w = a.window;
+  // end 取自官方 429 点名的 reset，可能比「起点 + 24h」晚几秒到一两小时
+  // （实测 166****2114 的 11-30 那轮晚了 1h52m），所以只要求跨度为正且不超 30h；
+  // 反过来也可能远短于 24h —— 开窗后很快就撞满额度的账号就是这样。
+  const span = w ? w.end - w.start : 0;
   const okShape =
     w === null ||
     (typeof w.start === "number" &&
       typeof w.end === "number" &&
-      w.end - w.start === 24 * 3600 * 1000 &&
+      span > 0 &&
+      span <= 30 * 3600 * 1000 &&
       w.used >= 0 &&
       w.used <= 2e8 &&
       w.pct >= 0 &&
       w.pct <= 100 &&
       Math.abs(w.left - (2e8 - w.used)) < 1);
   check(`账号 ${a.name} 窗口结构`, okShape, JSON.stringify(w));
-  if (w) check(`账号 ${a.name} 终点在未来`, w.end > s.now, new Date(w.end).toISOString());
+  if (!w) continue;
+  if (w.ended) {
+    // 已重置、还没开始用：进度必须是 0，不能把上一窗口的用量留下来
+    check(`账号 ${a.name} 已重置则归零`, w.used === 0 && w.pct === 0, JSON.stringify(w));
+  } else {
+    check(`账号 ${a.name} 终点在未来`, w.end > s.now, new Date(w.end).toISOString());
+  }
+  // 核心回归：终点已过的窗口，不管 state 如何，都不能报还有用量
+  // ——「重置时间到了、进度条还满着」就是这个断言要挡住的东西
+  check(
+    `账号 ${a.name} 终点已过不得有残留用量`,
+    w.end > s.now || (w.used === 0 && w.pct === 0),
+    `end=${new Date(w.end).toISOString()} used=${w.used} pct=${w.pct}`,
+  );
+  // 还在限流就必须是满的、且 reset 在未来
+  if (w.refused) {
+    check(
+      `账号 ${a.name} 限流状态自洽`,
+      w.pct === 100 && w.used === 2e8 && w.end > s.now,
+      JSON.stringify({ pct: w.pct, used: w.used, end: w.end, now: s.now }),
+    );
+  }
 }
 
 console.log("\n2) data.js 生成");
