@@ -85,7 +85,7 @@ body {
 }
 .wbw-btn-mode.on:hover { background: color-mix(in srgb, var(--wbw-hot) 22%, transparent); }
 
-/* 「全部刷新」：主操作，用实心强调色；单卡的小按钮用描边，不抢进度条的视线 */
+/* 「刷新窗口」：主操作，用实心强调色；单卡的小按钮用描边，不抢进度条的视线 */
 .wbw-btn-refresh {
   color: #fff;
   border-color: transparent;

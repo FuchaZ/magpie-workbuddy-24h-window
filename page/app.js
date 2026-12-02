@@ -179,11 +179,11 @@
     const all = $("refreshAll");
     if (all) {
       const on = isBusy("*");
-      all.textContent = on ? "全部刷新中…" : "全部刷新";
+      all.textContent = on ? "刷新窗口中…" : "刷新窗口";
       all.disabled = on;
       all.title = on
         ? "正在给所有账号各发一条最小请求"
-        : "给每个已知账号各发一条最小请求（每个账号约消耗 1 个 token）";
+        : "给每个已知账号各发一条最小请求，刷新窗口状态（每个账号约消耗 1 个 token）";
     }
   }
 
@@ -531,7 +531,7 @@
   window.addEventListener("load", () => {
     const b = $("refresh");
     if (b) b.addEventListener("click", () => load());
-    // 全部刷新：给每个已知账号各发一条最小请求（串行，宿主侧有 1.2 秒间隔）
+    // 刷新窗口：给每个已知账号各发一条最小请求（串行，宿主侧有 1.2 秒间隔）
     const all = $("refreshAll");
     if (all) {
       paintRefreshButtons();
