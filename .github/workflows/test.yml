@@ -1,0 +1,56 @@
+name: test
+
+# 三条自检都不碰网络、不读 magpie 的真实数据目录，也不需要有 gateway 在跑：
+#   test-window   窗口推算的纯函数回归，全是构造数据
+#   test-refresh  自带假 gateway（本地起 http server），不向外发请求
+#   render-check  用最小 DOM 桩执行 page/app.js，数据是内置 fixture
+# 所以这里除了 checkout + setup-node 之外不需要任何准备工作。
+#
+# 注意 smoke.mjs 故意不在 CI 里跑：它按设计要读真实的 magpie 配置目录
+# （plugin-auth.json / usage.jsonl），干净环境里必然失败。它属于「本机
+# 自检」，不是可移植的门禁。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # 允许在 Actions 页手动点一次
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      # 一个版本挂了就继续跑，好一次看清是「全线失败」还是「某个版本特有」
+      fail-fast: false
+      matrix:
+        # 20 是 AbortSignal.timeout（refresh.mjs 用它做超时）的稳妥下限；
+        # 24 对齐作者本机的开发版本。
+        node-version: [20, 22, 24]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      # 零依赖：没有 dependencies / devDependencies，不需要 npm ci，
+      # 也就不需要 package-lock.json。
+      - name: 确认零依赖
+        run: node -e "const p=require('./package.json');const n=Object.keys(p.dependencies||{}).length+Object.keys(p.devDependencies||{}).length;if(n){console.error('意外出现了 '+n+' 个依赖');process.exit(1)}console.log('零依赖 ✓')"
+
+      - name: 跑自检（npm test = test-window + test-refresh + render-check）
+        run: npm test
+
+      # 语法检查：上面三条只覆盖被 import 到的模块，这里把每个文件都过一遍，
+      # 免得某个只在特定路径下才加载的文件带着语法错误合进来。
+      - name: 语法检查
+        run: |
+          for f in *.mjs page/app.js; do
+            node --check "$f" || exit 1
+          done
+          echo "全部文件语法正确 ✓"

@@ -224,25 +224,44 @@ magpie plugin add /path/to/magpie-workbuddy-24h-window
 ## 自检
 
 ```bash
+# 一次跑完三条可移植的自检（不需要 magpie 在跑、不需要账本）
+npm test
+
 # 窗口推算的正确性（读你的 usage.jsonl）
 node verify.mjs /path/to/usage.jsonl
 
 # 窗口边界回归测试（构造数据，不需要账本）：重置是否翻篇、何时归零
-node test-window.mjs
+npm run test:window
 
 # 一键刷新：编码、200/429/400、gateway 不可达、去重、data.js 输出
 # （自带假 gateway，不会真的发请求）
-node test-refresh.mjs
+npm run test:refresh
 
 # 数据结构与 data.js 生成（要在 magpie 配置目录里跑）
 cd <magpie 配置目录> && node <插件目录>/smoke.mjs
 
 # 两种显示模式的渲染（不需要浏览器）
-node render-check.mjs
+# 默认用内置 fixture；加 --live 则读 page/data.js 的真实快照
+npm run test:render
+npm run test:render:live
 
 # 手动刷一次（真发请求，约 1 token）
 MAGPIE_CONFIG_DIR=<magpie 配置目录> node refresh-once.mjs --dry-run --all
 ```
+
+`npm test` 只串起**不依赖外部环境**的三条：`test-window`（纯函数）、
+`test-refresh`（自带假 gateway）、`render-check`（内置 fixture + 冻结时钟）。
+GitHub Actions 在推送到 `main` 与开 PR 时对 Node 20 / 22 / 24 各跑一遍，
+所以这三条挂了会把 CI 变红。
+
+`smoke.mjs` 故意**不进 CI**：它按设计要读真实的 magpie 配置目录
+（`plugin-auth.json` / `usage.jsonl`），干净环境里必然失败。它属于本机自检，
+不是可移植的门禁。
+
+`render-check` 以前硬读 `page/data.js`——那个文件被 gitignore 排除，全新
+clone 里不存在，而工作区里留下的那份是旧快照（窗口 `end` 早已过去，卡片会
+被判成「已重置」），所以它长期是红的。现在默认自带 fixture，并把沙箱里的
+`Date.now` 冻结到快照时刻，渲染结果只取决于输入。
 
 ## License
 
