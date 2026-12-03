@@ -359,11 +359,19 @@ for (const mode of ["used", "left"]) {
       continue;
     }
     check(`  ${a.name}：有积分与距离重置`, text.includes("已用积分") && text.includes("距离重置") && text.includes("下次重置"));
-    // 一键刷新按钮：只给登录表里认得的账号（野名字没有可发的 token）
+    // 一键刷新按钮：只给登录表里认得的账号（野名字没有可发的 token）。
+    // 按类名判定而不是按文案 —— 单卡按钮现在与顶部同名（都叫「刷新窗口」），
+    // 用文案判会与顶部按钮混淆。
+    const countMini = (n) => {
+      if (!n || typeof n !== "object") return 0;
+      let k = String(n.className || "").split(/\s+/).includes("wbw-btn-mini") ? 1 : 0;
+      for (const c of n.children || []) k += countMini(c);
+      return k;
+    };
     check(
       `  ${a.name}：刷新按钮${a.known ? "有" : "无"}`,
-      text.includes("刷新额度") === !!a.known,
-      `known=${a.known}`,
+      countMini(node) === (a.known ? 1 : 0),
+      `known=${a.known}, count=${countMini(node)}`,
     );
   }
 }
@@ -552,6 +560,16 @@ console.log("\n=== 额度走势折线图 ===");
       const en = R.card(clone(endedAcc));
       check("已重置：不画折线", findClass(en, "wbw-chart-svg").length === 0);
       check("已重置：给出说明", flat(en).includes("已重置"));
+    }
+
+    // 悬停点用 HTML 而不是 SVG：画布被 preserveAspectRatio="none" 横向拉伸，
+    // SVG <circle> 会变成扁椭圆。这条断言锁住「不再用 SVG 画点」。
+    {
+      const svgNode = findClass(node, "wbw-chart-svg")[0];
+      const circles = findClass(svgNode, "wbw-chart-hover-dot");
+      check("高亮点不是 SVG circle", circles.length === 0, `found=${circles.length}`);
+      const dot = findClass(node, "wbw-chart-hover-dot")[0];
+      check("高亮点是独立元素", !!dot && String(dot.tagName).toLowerCase() === "div", dot && dot.tagName);
     }
 
     // 悬停层：命中区、参考线、高亮点都要在，浮层自带时刻与读数

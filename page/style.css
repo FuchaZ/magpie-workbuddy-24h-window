@@ -627,17 +627,25 @@ body {
   transition: opacity 0.12s ease;
 }
 
+/* 高亮点：用 HTML 画而不是 SVG，才能保持正圆（画布被横向拉伸过）。
+   定位用百分比，left/top 直接对应 viewBox 的 0..100；
+   再用 translate(-50%,-50%) 让它就位到那个坐标。 */
 .wbw-chart-hover-dot {
-  fill: var(--wbw-ok);
-  stroke: var(--wbw-bg, Canvas);
-  stroke-width: 1.5;
-  vector-effect: non-scaling-stroke;
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--wbw-ok);
+  box-shadow: 0 0 0 2px var(--wbw-bg, Canvas);
+  transform: translate(-50%, -50%);
   opacity: 0;
   pointer-events: none;
+  z-index: 3;
   transition: opacity 0.12s ease;
 }
-.wbw-chart-hover-dot.hot { fill: var(--wbw-hot); }
-.wbw-chart-hover-dot.full { fill: var(--wbw-bad); }
+.wbw-chart-hover-dot.hot { background: var(--wbw-hot); }
+.wbw-chart-hover-dot.full { background: var(--wbw-bad); }
 
 /* 浮层：贴近官方那种深色小卡片，盖在图上、不挡视线 */
 .wbw-chart-tip {

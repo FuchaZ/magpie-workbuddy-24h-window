@@ -374,7 +374,7 @@
       // 容器带上色系类：浮层里的小圆点要跟折线同色（见 style.css）
       const plot = el("div", "wbw-chart-plot" + (toneCls || ""));
       const drawn = chartSvg(s, toneCls);
-      plot.append(drawn.svg, drawn.tip);
+      plot.append(drawn.svg, drawn.dot, drawn.tip);
       body.append(plot);
       body.append(chartAxis(s));
       body.append(chartLegend(s, toneCls));
@@ -501,13 +501,11 @@
     hoverLine.setAttribute("x2", "0");
     svg.append(hoverLine);
 
-    const hoverDot = document.createElementNS(SVG, "circle");
-    // 高亮点与折线同色系：限流红、用量偏多橙，别让圆点比曲线还跳
-    hoverDot.setAttribute("class", "wbw-chart-hover-dot" + (toneCls || ""));
-    hoverDot.setAttribute("r", "3.2");
-    hoverDot.setAttribute("cx", "0");
-    hoverDot.setAttribute("cy", "0");
-    svg.append(hoverDot);
+    // 高亮点用 HTML 元素而不是 SVG <circle>：
+    // 画布是 viewBox 0..100 配 preserveAspectRatio="none"，
+    // 横向被拉成宽高比好几倍，<circle> 会变成扁椭圆（实测极丑）。
+    // HTML 元素不受这个缩放影响，永远是正圆。
+    const hoverDot = el("div", "wbw-chart-hover-dot" + (toneCls || ""));
 
     const hit = document.createElementNS(SVG, "rect");
     hit.setAttribute("class", "wbw-chart-hit");
@@ -522,34 +520,50 @@
     const tip = el("div", "wbw-chart-tip");
     const tipTime = el("div", "wbw-chart-tip-time");
     const tipRow = el("div", "wbw-chart-tip-row");
-    const tipKey = el("span", "wbw-chart-tip-key", mode === "left" ? "当前剩余" : "当前已用");
+    const tipKey = el("span", "wbw-chart-tip-key", mode === "left" ? "剩余额度" : "已用额度");
     tipRow.append(tipKey);
     const tipVal = el("b", null, "");
     tipRow.append(tipVal);
     tip.append(tipTime, tipRow);
 
-    // 复用上面那组 [x, y] 坐标，再补上时刻与百分比给浮层用
-    const hitPoints = pts.map((p, i) => ({ x: coords[i][0], y: coords[i][1], t: p.t, pct: p.pct }));
+    // 横坐标 → 时刻：竖线要跟着鼠标走，不能吸附到采样点。
+    //
+    // 采样点只落在「有请求」的时刻，两次请求之间是平台期，一个点都没有。
+    // 早先吸附最近点，于是鼠标在平台上滑动时竖线纹丝不动，
+    // 看起来像「平的地方没有节点」—— 其实是没有采样点可吸附。
+    const tAtX = (px) => t0 + (px / 100) * spanT;
+
+    // 某时刻的累计值 = 最后一个不晚于它的采样点。
+    // 累计曲线在平台期就是恒定值，这样鼠标滑过平台读数保持不变，
+    // 到阶梯处才变 —— 与 curve 的形状完全一致。
+    const sampleAt = (t) => {
+      if (t <= pts[0].t) return pts[0];
+      const last = pts[pts.length - 1];
+      if (t >= last.t) return last;
+      let lo = 0;
+      let hi = pts.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (pts[mid].t <= t) lo = mid;
+        else hi = mid - 1;
+      }
+      return pts[lo];
+    };
 
     const showAt = (px) => {
-      // 找到离鼠标最近的那个采样点
-      let best = hitPoints[0];
-      let bestD = Infinity;
-      for (const c of hitPoints) {
-        const d = Math.abs(c.x - px);
-        if (d < bestD) {
-          bestD = d;
-          best = c;
-        }
-      }
-      hoverLine.setAttribute("x1", best.x.toFixed(2));
-      hoverLine.setAttribute("x2", best.x.toFixed(2));
-      hoverDot.setAttribute("cx", best.x.toFixed(2));
-      hoverDot.setAttribute("cy", best.y.toFixed(2));
+      const t = tAtX(px);
+      const p = sampleAt(t);
+      // 竖线固定跟着鼠标（px 就是 0..100 的横向位置）
+      hoverLine.setAttribute("x1", px.toFixed(2));
+      hoverLine.setAttribute("x2", px.toFixed(2));
+      // 圆点纵坐标取该时刻的累计值，横向也跟着鼠标
+      const cy = y(p.pct);
+      hoverDot.style.left = px + "%";
+      hoverDot.style.top = cy + "%";
       hoverLine.style.opacity = "1";
       hoverDot.style.opacity = "1";
-      tipTime.textContent = fmtTime(best.t);
-      const v = mode === "left" ? Math.max(0, 100 - best.pct) : best.pct;
+      tipTime.textContent = fmtTime(t);
+      const v = mode === "left" ? Math.max(0, 100 - p.pct) : p.pct;
       tipVal.textContent = v.toFixed(1) + "%";
       tip.hidden = false;
       // 浮层跟随鼠标：水平方向贴着数据点、并且不越出容器；
@@ -561,9 +575,15 @@
         const h = host.clientHeight || 0;
         const tw = tip.offsetWidth || 0;
         const th = tip.offsetHeight || 0;
-        const left = Math.max(4, Math.min(w - tw - 4, (best.x / 100) * w - tw / 2));
-        // 数据点的像素高度：viewBox 是 0..100，纵向 100 对应 host 高度
-        const dotTop = (best.y / 100) * h;
+        // 浮层要贴着「画布」而不是整个 plot 容器：容器里还有时间轴和图例，
+        // 用它的高度算纵向位置会把浮层推到偏离圆点的地方。
+        const svgBox = svg.getBoundingClientRect();
+        const plotBox = host.getBoundingClientRect();
+        const svgH = svgBox.height || h;
+        const svgTop = svgBox.top - plotBox.top;
+        const left = Math.max(4, Math.min(w - tw - 4, (px / 100) * w - tw / 2));
+        // 圆点在画布内的像素高度：viewBox 纵向 0..100 对应画布高度
+        const dotTop = svgTop + (cy / 100) * svgH;
         const GAP = 10;
         let top = dotTop - th - GAP;
         // 上方放不下时，优先贴容器顶部，而不是翻到下方。
@@ -572,7 +592,8 @@
         if (top < 0) {
           const below = dotTop + GAP;
           // 只有下方明显更空（线在画布下半部分）时，才翻到下方
-          top = dotTop > h * 0.55 && below + th <= h ? below : 0;
+          const canvasBottom = svgTop + svgH;
+          top = dotTop > svgTop + svgH * 0.55 && below + th <= canvasBottom ? below : svgTop;
         }
         tip.style.left = left + "px";
         tip.style.top = Math.max(0, Math.min(h - th, top)) + "px";
@@ -599,7 +620,7 @@
       showAt(Math.max(0, Math.min(100, ((t.clientX - box.left) / w) * 100)));
     });
 
-    return { svg, tip };
+    return { svg, tip, dot: hoverDot };
   }
 
   // 图例：模型名写在标题右侧了，这里不再重复，只报当前读数。
@@ -608,7 +629,7 @@
     row.append(el("span", "wbw-chart-dot" + (toneCls || "")));
     const last = series.points[series.points.length - 1];
     const v = mode === "left" ? Math.max(0, 100 - last.pct) : last.pct;
-    row.append(el("span", null, mode === "left" ? "当前剩余" : "当前已用"));
+    row.append(el("span", null, mode === "left" ? "剩余额度" : "已用额度"));
     row.append(el("b", null, v.toFixed(1) + "%"));
     return row;
   }
@@ -658,7 +679,7 @@
     const grew = continuous && !w.refused && shift > 0.05;
     const shrank = continuous && !w.refused && shift < -0.05;
 
-    // ---- 单账号「刷新额度」----
+    // ---- 单账号「刷新窗口」----
     // 只给登录表里认得的账号按钮：账本里冒出来的野名字没有可发的 token。
     const note = cardRefreshNote(acc, currentData);
     const tools = el("div", "wbw-card-tools");
@@ -669,9 +690,9 @@
       hasTools = true;
     }
     if (acc.known) {
-      const btn = el("button", "wbw-btn wbw-btn-mini", note && note.tone === "busy" ? "刷新中" : "刷新额度");
+      const btn = el("button", "wbw-btn wbw-btn-mini", note && note.tone === "busy" ? "刷新中…" : "刷新窗口");
       btn.type = "button";
-      btn.title = "给这个账号发一条最小的 deepseek-v4.1-flash 请求：已重置的立刻开窗计时，已限流的确认能否解锁（约消耗 1 个 token）";
+      btn.title = "给这个账号发一条最小请求：已重置的立刻开窗计时，已限流的确认能否解锁（约消耗 1 个 token）";
       if (note && note.tone === "busy") btn.disabled = true;
       btn.addEventListener("click", () => {
         requestRefresh(acc.name);
