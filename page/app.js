@@ -285,26 +285,53 @@
   // canvas 还要处理 devicePixelRatio 与重排重绘。SVG 用 viewBox + 百分比
   // 坐标，宽度随便变都不需要重新计算。
   const CHART_KEY = "wbw.chart.open";
-  // 默认收起：卡片列表本身才是主视图，图是「想看细节时再展开」的
-  let chartOpen = false;
-  try {
-    chartOpen = localStorage.getItem(CHART_KEY) === "1";
-  } catch {}
-  // 本次渲染画出的所有图表（{ wrap, toggle }）。
-  // 用数组而不是 querySelectorAll：一键切换所有卡片时不必遍历整个文档，
-  // 也不会碰巧抓到页面里别的同名字节点。
-  let chartNodes = [];
 
-  function applyChartOpen(open) {
-    chartOpen = open;
+  // 记住「哪些账号的图是展开的」。
+  //
+  // 早先这里是一个全局布尔：点任意一张卡都会把所有账号一起展开 ——
+  // 五张卡同时撑开，页面高度翻倍，想对比两个账号还得重新收起一堆。
+  // 现在按账号名分别记，各开各的，并整体存进 localStorage。
+  //
+  // 存的是名单而不是布尔：名单能表达「只展开 A 和 C」，布尔不能。
+  // 账号名可能含中文与点号，用 JSON 数组存最稳妥。
+  const openSet = new Set();
+  try {
+    const raw = localStorage.getItem(CHART_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) for (const n of arr) if (typeof n === "string") openSet.add(n);
+    }
+  } catch {}
+
+  const persistOpen = () => {
     try {
-      localStorage.setItem(CHART_KEY, open ? "1" : "0");
+      localStorage.setItem(CHART_KEY, JSON.stringify([...openSet]));
     } catch {}
-    for (const n of chartNodes) {
-      n.wrap.classList.toggle("collapsed", !open);
-      n.toggle.setAttribute("aria-expanded", open ? "true" : "false");
-      // 展开时才真正算路径；画过之后收起只做 CSS 隐藏，再展开不必重算
-      if (open && n.paint) n.paint();
+  };
+
+  // 一张卡的展开/收起：带高度过渡，开合时不再「啪」地跳一下。
+  //
+  // 为什么用 max-height 而不是 height: auto：CSS 无法对 auto 做过渡。
+  // 目标高度按内容实测，过渡结束后再放成 auto —— 这样窗口缩放、
+  // 图例换行都不会被钉死在旧高度上。
+  function setBodyOpen(body, open) {
+    if (!body) return;
+    const DUR = 220;
+    if (open) {
+      body.classList.remove("collapsed");
+      const h = body.scrollHeight;
+      body.style.maxHeight = h ? h + "px" : "none";
+      // 过渡走完就放开高度限制，之后的尺寸变化（重排、缩放）不再受它约束
+      (typeof setTimeout === "function" ? setTimeout : raf)(() => {
+        if (!body.classList.contains("collapsed")) body.style.maxHeight = "";
+      }, DUR + 40);
+    } else {
+      // 收起前先把当前高度钉住，否则从 auto 直接跳到 0 不会有过渡
+      const h = body.scrollHeight;
+      body.style.maxHeight = h ? h + "px" : "0px";
+      void body.offsetHeight; // 逼浏览器认下初始值，过渡才会真的播出来
+      body.classList.add("collapsed");
+      body.style.maxHeight = "0px";
     }
   }
 
@@ -312,21 +339,20 @@
   // 一遍路径；展开过之后就保留，收起只做 CSS 隐藏，反复开合不必重算。
   // 每次 render 都会重建整个列表，所以「画过没有」记在闭包里就够。
   function chartBlock(acc, w, ended, toneCls) {
-    const wrap = el("div", "wbw-chart" + (chartOpen ? "" : " collapsed"));
+    const open = openSet.has(acc.name);
+    const wrap = el("div", "wbw-chart" + (open ? "" : " collapsed"));
 
     const head = el("div", "wbw-chart-head");
     const toggle = el("button", "wbw-chart-toggle");
     toggle.type = "button";
-    toggle.setAttribute("aria-expanded", chartOpen ? "true" : "false");
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
     toggle.append(el("span", "wbw-chart-caret"));
     toggle.append(el("span", null, "额度走势"));
-    // 展开/收起只动 DOM，不重画整个列表：重画会把增量动画重置掉
-    toggle.addEventListener("click", () => applyChartOpen(!chartOpen));
     head.append(toggle);
     head.append(el("span", "wbw-chart-model", "deepseek-v4.1-flash"));
     wrap.append(head);
 
-    const body = el("div", "wbw-chart-body");
+    const body = el("div", "wbw-chart-body" + (open ? "" : " collapsed"));
     wrap.append(body);
 
     let painted = false;
@@ -343,13 +369,33 @@
         return;
       }
       // 顺序与官方额度历史一致：图 → 时间轴 → 图例
-      body.append(chartSvg(s, toneCls));
+      // plot 是「图 + 浮层」的定位容器：浮层要盖在图上，所以两者共用一个
+      // position: relative 的父节点，浮层才能用 left 精确跟随鼠标。
+      // 容器带上色系类：浮层里的小圆点要跟折线同色（见 style.css）
+      const plot = el("div", "wbw-chart-plot" + (toneCls || ""));
+      const drawn = chartSvg(s, toneCls);
+      plot.append(drawn.svg, drawn.tip);
+      body.append(plot);
       body.append(chartAxis(s));
       body.append(chartLegend(s, toneCls));
     };
 
-    chartNodes.push({ wrap, toggle, paint });
-    if (chartOpen) paint();
+    // 只开合这一张卡：别的账号的图不受影响
+    toggle.addEventListener("click", () => {
+      const next = !openSet.has(acc.name);
+      if (next) {
+        openSet.add(acc.name);
+        paint(); // 先画出内容，才量得到真实高度
+      } else {
+        openSet.delete(acc.name);
+      }
+      wrap.classList.toggle("collapsed", !next);
+      toggle.setAttribute("aria-expanded", next ? "true" : "false");
+      setBodyOpen(body, next);
+      persistOpen();
+    });
+
+    if (open) paint();
     return wrap;
   }
 
@@ -439,7 +485,120 @@
       nowLine.setAttribute("y2", "100");
       svg.append(nowLine);
     }
-    return svg;
+
+    // ---- 悬停查看某个点 ----
+    // 与官方图表一致：鼠标移到图上，出现一根竖参考线 + 高亮圆点 + 浮层，
+    // 浮层里写这一刻的时刻与用量。
+    //
+    // 用透明 <rect> 铺满绘图区接事件，而不是逐个点挂监听：
+    // 点只有两三像素宽，很难瞄中；铺满整块区域才能「移到哪儿都有反馈」。
+    const hoverLine = document.createElementNS(SVG, "line");
+    hoverLine.setAttribute("class", "wbw-chart-hover-line");
+    hoverLine.setAttribute("y1", "0");
+    hoverLine.setAttribute("y2", "100");
+    hoverLine.setAttribute("x1", "0");
+    hoverLine.setAttribute("x2", "0");
+    svg.append(hoverLine);
+
+    const hoverDot = document.createElementNS(SVG, "circle");
+    // 高亮点与折线同色系：限流红、用量偏多橙，别让圆点比曲线还跳
+    hoverDot.setAttribute("class", "wbw-chart-hover-dot" + (toneCls || ""));
+    hoverDot.setAttribute("r", "3.2");
+    hoverDot.setAttribute("cx", "0");
+    hoverDot.setAttribute("cy", "0");
+    svg.append(hoverDot);
+
+    const hit = document.createElementNS(SVG, "rect");
+    hit.setAttribute("class", "wbw-chart-hit");
+    hit.setAttribute("x", "0");
+    hit.setAttribute("y", "0");
+    hit.setAttribute("width", "100");
+    hit.setAttribute("height", "100");
+    svg.append(hit);
+
+    // 浮层放在 SVG 外面：SVG 用了 preserveAspectRatio="none"，
+    // 内部元素会被横向拉伸，文字放进去会变形。
+    const tip = el("div", "wbw-chart-tip");
+    const tipTime = el("div", "wbw-chart-tip-time");
+    const tipRow = el("div", "wbw-chart-tip-row");
+    const tipKey = el("span", "wbw-chart-tip-key", mode === "left" ? "当前剩余" : "当前已用");
+    tipRow.append(tipKey);
+    const tipVal = el("b", null, "");
+    tipRow.append(tipVal);
+    tip.append(tipTime, tipRow);
+
+    // 复用上面那组 [x, y] 坐标，再补上时刻与百分比给浮层用
+    const hitPoints = pts.map((p, i) => ({ x: coords[i][0], y: coords[i][1], t: p.t, pct: p.pct }));
+
+    const showAt = (px) => {
+      // 找到离鼠标最近的那个采样点
+      let best = hitPoints[0];
+      let bestD = Infinity;
+      for (const c of hitPoints) {
+        const d = Math.abs(c.x - px);
+        if (d < bestD) {
+          bestD = d;
+          best = c;
+        }
+      }
+      hoverLine.setAttribute("x1", best.x.toFixed(2));
+      hoverLine.setAttribute("x2", best.x.toFixed(2));
+      hoverDot.setAttribute("cx", best.x.toFixed(2));
+      hoverDot.setAttribute("cy", best.y.toFixed(2));
+      hoverLine.style.opacity = "1";
+      hoverDot.style.opacity = "1";
+      tipTime.textContent = fmtTime(best.t);
+      const v = mode === "left" ? Math.max(0, 100 - best.pct) : best.pct;
+      tipVal.textContent = v.toFixed(1) + "%";
+      tip.hidden = false;
+      // 浮层跟随鼠标：水平方向贴着数据点、并且不越出容器；
+      // 垂直方向优先放在曲线「上方」，上方空间不够时翻到下方 ——
+      // 盖在曲线上会把刚要看的那段趋势挡住，等于白给。
+      const host = tip.parentNode;
+      if (host) {
+        const w = host.clientWidth || 0;
+        const h = host.clientHeight || 0;
+        const tw = tip.offsetWidth || 0;
+        const th = tip.offsetHeight || 0;
+        const left = Math.max(4, Math.min(w - tw - 4, (best.x / 100) * w - tw / 2));
+        // 数据点的像素高度：viewBox 是 0..100，纵向 100 对应 host 高度
+        const dotTop = (best.y / 100) * h;
+        const GAP = 10;
+        let top = dotTop - th - GAP;
+        // 上方放不下时，优先贴容器顶部，而不是翻到下方。
+        // 曲线在高位（剩余多/用得少）时，翻到下方正好压在线上，
+        // 把刚要看的那段趋势挡住；贴顶只是盖住一点空白区域。
+        if (top < 0) {
+          const below = dotTop + GAP;
+          // 只有下方明显更空（线在画布下半部分）时，才翻到下方
+          top = dotTop > h * 0.55 && below + th <= h ? below : 0;
+        }
+        tip.style.left = left + "px";
+        tip.style.top = Math.max(0, Math.min(h - th, top)) + "px";
+      }
+    };
+
+    hit.addEventListener("mousemove", (ev) => {
+      const box = svg.getBoundingClientRect();
+      const w = box.width || 1;
+      const px = ((ev.clientX - box.left) / w) * 100;
+      showAt(Math.max(0, Math.min(100, px)));
+    });
+    hit.addEventListener("mouseleave", () => {
+      hoverLine.style.opacity = "0";
+      hoverDot.style.opacity = "0";
+      tip.hidden = true;
+    });
+    // 触屏：点一下也能看到读数
+    hit.addEventListener("touchstart", (ev) => {
+      const box = svg.getBoundingClientRect();
+      const w = box.width || 1;
+      const t = ev.touches && ev.touches[0];
+      if (!t) return;
+      showAt(Math.max(0, Math.min(100, ((t.clientX - box.left) / w) * 100)));
+    });
+
+    return { svg, tip };
   }
 
   // 图例：模型名写在标题右侧了，这里不再重复，只报当前读数。
@@ -624,9 +783,6 @@
     currentData = data;
     const list = $("list");
     list.textContent = "";
-    // 列表要整体重建，图表节点的引用也跟着换一轮：
-    // 不清空的话，一键切换会去动已经不在文档里的旧节点。
-    chartNodes = [];
     const accs = data.accounts || [];
     if (!accs.length) {
       list.append(el("p", "wbw-empty", "没有读到 WorkBuddy 账号。确认已在 magpie 登录国内版账号。"));
@@ -879,13 +1035,19 @@
       // 可见性那条逻辑：隐藏时停表，回来立刻刷一次并重新计时
       onShown,
       onHidden,
-      // 折线图的开合是全局偏好（localStorage）：自检要能确定地设置它，
-      // 否则前一张卡片点过之后，后面那几张的初始状态就说不清了。
+      // 折线图开合：现在按账号名分别记。测试要能确定地设置初态，
+      // 也能断言「点开一个不会连带别的」。
       get chartOpen() {
-        return chartOpen;
+        return [...openSet];
       },
       setChartOpen(open) {
-        applyChartOpen(!!open);
+        // 清空名单：测试要能从一个确定的「全部收起」状态开始
+        openSet.clear();
+        if (open) for (const a of currentData?.accounts || []) openSet.add(a.name);
+        persistOpen();
+      },
+      isChartOpen(name) {
+        return openSet.has(name);
       },
       get pageVisible() {
         return pageVisible;

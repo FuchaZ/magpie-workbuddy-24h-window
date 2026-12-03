@@ -454,7 +454,8 @@ body {
   border-radius: 4px;
 }
 
-/* 折叠箭头：展开时朝下，收起时朝右 */
+/* 折叠箭头：展开时朝下（rotate 90°），收起时朝右（0°）。
+   两者只差 90°，过渡沿着最短弧走，不会像转到 180° 那样绕半圈。 */
 .wbw-chart-caret {
   width: 0;
   height: 0;
@@ -462,10 +463,33 @@ body {
   border-top: 3.5px solid transparent;
   border-bottom: 3.5px solid transparent;
   transform: rotate(90deg);
-  transition: transform 0.15s ease;
+  transition: transform 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 .wbw-chart.collapsed .wbw-chart-caret { transform: rotate(0deg); }
-.wbw-chart.collapsed .wbw-chart-body { display: none; }
+
+/* 图表内容的高度过渡。
+   不能用 display: none —— 那会让开合变成瞬移。这里用 max-height + opacity：
+     - max-height 的终值由 JS 按实测内容高度设，过渡结束后置空（= auto），
+       这样窗口缩放、图例换行都不会被钉死在旧高度上；
+     - 同时淡入淡出，收起时内容先变透明再收高，看起来不像被硬切。 */
+.wbw-chart-body {
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    max-height 0.22s cubic-bezier(0.22, 0.61, 0.36, 1),
+    opacity 0.16s ease,
+    margin-top 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.wbw-chart-body.collapsed {
+  max-height: 0;
+  opacity: 0;
+  margin-top: 0;
+}
+/* 用户偏好减少动态效果：直接显示，不播高度与淡入淡出 */
+@media (prefers-reduced-motion: reduce) {
+  .wbw-chart-caret,
+  .wbw-chart-body { transition: none; }
+}
 
 .wbw-chart-model {
   font-size: 11px;
@@ -473,7 +497,6 @@ body {
   white-space: nowrap;
 }
 
-.wbw-chart-body { margin-top: 8px; }
 
 .wbw-chart-svg {
   display: block;
@@ -514,6 +537,107 @@ body {
   stroke-width: 1;
   stroke-dasharray: 2 3;
   vector-effect: non-scaling-stroke;
+}
+
+/* ---- 悬停：参考线 + 高亮点 + 浮层 ----
+
+   官方图的交互：鼠标移到折线上，一根竖线跟着走，交点处一个实心圆，
+   旁边浮出「这一时刻用了多少」。这里照做。
+
+   浮层不放进 <svg>：SVG 用了 preserveAspectRatio="none" 让宽度自适应，
+   内部元素会被横向拉伸变形，文字放进去会变宽。 */
+
+.wbw-chart-plot {
+  position: relative;
+  margin-top: 8px;
+}
+
+/* 透明命中区：铺满绘图范围，鼠标移到哪儿都能响应，不必瞄准细线 */
+.wbw-chart-hit {
+  fill: transparent;
+  cursor: crosshair;
+}
+
+.wbw-chart-hover-line {
+  stroke: color-mix(in srgb, var(--wbw-fg) 45%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.wbw-chart-hover-dot {
+  fill: var(--wbw-ok);
+  stroke: var(--wbw-bg, Canvas);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.wbw-chart-hover-dot.hot { fill: var(--wbw-hot); }
+.wbw-chart-hover-dot.full { fill: var(--wbw-bad); }
+
+/* 浮层：贴近官方那种深色小卡片，盖在图上、不挡视线 */
+.wbw-chart-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--wbw-line);
+  background: color-mix(in srgb, var(--wbw-bg, Canvas) 88%, var(--wbw-fg));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--wbw-fg);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.12s ease;
+}
+.wbw-chart-tip[hidden] { display: none; }
+
+.wbw-chart-tip-time {
+  margin-bottom: 3px;
+  color: var(--wbw-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wbw-chart-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 小圆点 + 文字 + 右侧数值：和官方浮层的排布一致 */
+.wbw-chart-tip-key {
+  position: relative;
+  padding-left: 11px;
+  color: var(--wbw-muted);
+}
+.wbw-chart-tip-key::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--wbw-ok);
+}
+/* 浮层小圆点跟着折线色系，与图上高亮点呼应 */
+.wbw-chart-plot.hot .wbw-chart-tip-key::before { background: var(--wbw-hot); }
+.wbw-chart-plot.full .wbw-chart-tip-key::before { background: var(--wbw-bad); }
+
+.wbw-chart-tip b {
+  margin-left: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .wbw-chart-axis {

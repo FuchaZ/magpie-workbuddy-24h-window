@@ -500,10 +500,14 @@ console.log("\n=== 额度走势折线图 ===");
       toggle.click();
       check("再点收回折叠", String(wrap.className).includes("collapsed"));
       check("收起时按钮标记为收起", toggle.getAttribute("aria-expanded") === "false");
+      // 动画靠 max-height 过渡，不能再用 display: none —— 那会变成瞬移
+      const bodies = findClass(node, "wbw-chart-body");
+      check("收起时 body 带 collapsed 类", bodies.some((b) => /collapsed/.test(String(b.className))));
+      check("收起时写入 max-height: 0", bodies.some((b) => String(b.style.maxHeight) === "0px"));
     }
     // 恢复展开给后面的断言用
     if (toggle) toggle.click();
-    check("展开状态会记住", R.chartOpen === true);
+    check("展开状态会记住", R.isChartOpen(acc.name));
 
     // 路径必须全是有限数字：NaN/Infinity 会让整条线消失，且很难察觉
     const paths = findClass(node, "wbw-chart-line");
@@ -548,6 +552,48 @@ console.log("\n=== 额度走势折线图 ===");
       const en = R.card(clone(endedAcc));
       check("已重置：不画折线", findClass(en, "wbw-chart-svg").length === 0);
       check("已重置：给出说明", flat(en).includes("已重置"));
+    }
+
+    // 悬停层：命中区、参考线、高亮点都要在，浮层自带时刻与读数
+    {
+      // 用「类名精确等于」而不是子串：wbw-chart-tip / -time / -row / -key
+      // 共享前缀，子串匹配会把它们一起数进来。
+      const exact = (n, cls, out = []) => {
+        if (!n || typeof n !== "object") return out;
+        if (String(n.className || "").split(/\s+/).includes(cls)) out.push(n);
+        for (const c of n.children || []) exact(c, cls, out);
+        return out;
+      };
+      const tips = exact(node, "wbw-chart-tip");
+      check("悬停：有浮层", tips.length === 1, `tip=${tips.length}`);
+      check("悬停：有命中区", findClass(node, "wbw-chart-hit").length === 1);
+      check("悬停：有参考线", findClass(node, "wbw-chart-hover-line").length === 1);
+      check("悬停：有高亮点", findClass(node, "wbw-chart-hover-dot").length === 1);
+      const hit = findClass(node, "wbw-chart-hit")[0];
+      check("悬停：命中区绑定了 mousemove", !!hit && !!hit.listeners.mousemove?.length);
+      check("悬停：命中区绑定了 mouseleave", !!hit && !!hit.listeners.mouseleave?.length);
+    }
+
+    // 各卡独立开合：点开一个，不能把别的也带开
+    {
+      R.setChartOpen(false);
+      const a1 = withSeries[0];
+      const a2 = withSeries[1] || withSeries[0];
+      const n1 = R.card(clone(a1));
+      if (a2 !== a1) {
+        const n2 = R.card(clone(a2));
+        const t1 = findClass(n1, "wbw-chart-toggle")[0];
+        const t2 = findClass(n2, "wbw-chart-toggle")[0];
+        t1.click();
+        check("点开 A：A 已展开", R.isChartOpen(a1.name));
+        check("点开 A：B 仍收起", !R.isChartOpen(a2.name));
+        check("点开 A：B 的 aria 仍是 false", t2.getAttribute("aria-expanded") === "false");
+        t2.click();
+        check("再点开 B：两张都开", R.isChartOpen(a1.name) && R.isChartOpen(a2.name));
+        t1.click();
+        check("收起 A：B 不受影响", !R.isChartOpen(a1.name) && R.isChartOpen(a2.name));
+      }
+      R.setChartOpen(false);
     }
   }
 }
