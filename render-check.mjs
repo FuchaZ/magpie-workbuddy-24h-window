@@ -173,8 +173,12 @@ const makeEl = (tag) => {
     attrs: {},
     // 记下 addEventListener 的回调：点击展开/收起要有办法在自检里触发
     listeners: {},
-    // 动画路径里会用 offsetWidth 逼一次重排，桩上给个非零读数免得算出 NaN
+    // 动画路径里会用 offsetWidth / offsetHeight 逼一次重排，
+    // 开合动画还会读 scrollHeight 量内容高度 —— 桩上给非零读数，
+    // 否则 max-height 会被设成 "0px" 或 NaN。
     offsetWidth: 120,
+    offsetHeight: 120,
+    scrollHeight: 120,
     append(...c) {
       this.children.push(...c);
     },
@@ -237,7 +241,15 @@ const document = {
   },
   removeEventListener() {},
 };
-const window = { addEventListener() {}, location: { href: "http://test/" } };
+// window 的事件监听要记下来：页脚折叠等逻辑挂在 load 上，
+// 桩若把 addEventListener 做成空函数，那些代码就永远不会执行。
+const winHandlers = {};
+const window = {
+  addEventListener(type, fn) {
+    (winHandlers[type] ||= []).push(fn);
+  },
+  location: { href: "http://test/" },
+};
 window.window = window;
 
 const sandbox = {
@@ -652,6 +664,27 @@ console.log("\n=== 走势序列 ===");
   check("抽稀后末点仍等于总量", big && Math.abs(big.points.at(-1).used - 2e8) < 1, String(big?.points?.at(-1)?.used));
   // 已重置窗口不产出序列
   check("已重置窗口无序列", seriesOf(rows, { ...w, ended: true }, FROZEN) === null);
+}
+
+// ---- 页脚说明 ----
+// 账本路径 + 两条口径说明默认收起，点「说明」才展开。
+console.log("\n=== 页脚说明 ===");
+{
+  const foot = document.getElementById("foot");
+  const btn = document.getElementById("footToggle");
+  const body = document.getElementById("footBody");
+  check("有页脚折叠头", !!foot && !!btn && !!body);
+  if (foot && btn && body) {
+    check("默认收起", String(body.className).includes("collapsed") && btn.getAttribute("aria-expanded") === "false");
+    btn.click();
+    check("点开后展开", !String(body.className).includes("collapsed") && btn.getAttribute("aria-expanded") === "true");
+    // 不在这里断言 maxHeight 的中间值：桩的 setTimeout 是同步执行的，
+    // 过渡一"结束"就会把 max-height 放回 auto，看不到过渡中的 px 值。
+    // 真正要保证的是「收起时高度为 0」，那一条在下面。
+    btn.click();
+    check("再点收回", String(body.className).includes("collapsed") && String(body.style.maxHeight) === "0px");
+    check("页脚带 collapsed 标记（箭头随之转向）", String(foot.className).includes("collapsed"));
+  }
 }
 
 // ---- 可见性：只在看着这一页时才每 30 秒刷新 ----

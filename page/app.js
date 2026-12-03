@@ -221,13 +221,13 @@
     const r = data && data.refresh;
     if (!r) return null;
     const last = r.last && r.last.id ? r.last : null;
-    if (r.running) return { tone: "busy", text: "正在刷新…（宿主的请求还在路上）" };
+    if (r.running) return { tone: "busy", text: "正在窗口刷新…（宿主的请求还在路上）" };
     if (!last && !r.interrupted) return null;
     if (r.interrupted && !last) {
-      return { tone: "warn", text: "上次刷新被中断了（宿主在请求途中被重载）。再点一次即可。" };
+      return { tone: "warn", text: "上次窗口刷新被中断了（宿主在请求途中被重载）。再点一次即可。" };
     }
     const rs = Array.isArray(last.results) ? last.results : [];
-    if (!rs.length) return { tone: "warn", text: "上次刷新没有留下结果。" };
+    if (!rs.length) return { tone: "warn", text: "上次窗口刷新没有留下结果。" };
     const good = rs.filter((x) => x && x.ok);
     const refused = rs.filter((x) => x && x.kind === "refused");
     const bad = rs.filter((x) => x && !x.ok && x.kind !== "refused");
@@ -252,7 +252,9 @@
     }
     return {
       tone: bad.length ? "warn" : refused.length && !good.length ? "warn" : "ok",
-      text: `${when} 刷新：${bits.join("；")}`,
+      // 明确写成「窗口刷新」：页面里还有个「刷新用量」（只重读数据、
+      // 不消耗额度），只说「刷新」会让人分不清是哪一种。
+      text: `${when} 窗口刷新：${bits.join("；")}`,
     };
   }
 
@@ -260,12 +262,12 @@
   function cardRefreshNote(acc, data) {
     const target = acc.name;
     const mine = busy.get(target) || busy.get("*");
-    if (mine) return { tone: "busy", text: "刷新中…" };
+    if (mine) return { tone: "busy", text: "窗口刷新中…" };
     const last = data && data.refresh && data.refresh.last;
     if (!last || !Array.isArray(last.results)) return null;
     const hit = last.results.find((x) => x && x.name === target);
     if (!hit) return null;
-    if (hit.ok) return { tone: "ok", text: "刚刚刷新成功" };
+    if (hit.ok) return { tone: "ok", text: "窗口刷新成功" };
     if (hit.kind === "refused") {
       return {
         tone: "warn",
@@ -318,8 +320,17 @@
     if (!body) return;
     const DUR = 220;
     if (open) {
+      // 三步走，少一步动画就不对：
+      //   1) 先摘掉 collapsed，让浏览器按真实内容排版
+      //   2) 立刻把 max-height 钉在 0（此时是过渡的起点）
+      //   3) 逼一次重排后，设成真实高度，过渡才会真的播出来
+      // 直接把 max-height 设成目标值是不行的：起点已经是 0（CSS 里
+      // .collapsed 的 max-height: 0），浏览器会认为「没变化」而跳过动画。
       body.classList.remove("collapsed");
+      body.style.maxHeight = "none";
       const h = body.scrollHeight;
+      body.style.maxHeight = "0px";
+      void body.offsetHeight;
       body.style.maxHeight = h ? h + "px" : "none";
       // 过渡走完就放开高度限制，之后的尺寸变化（重排、缩放）不再受它约束
       (typeof setTimeout === "function" ? setTimeout : raf)(() => {
@@ -346,7 +357,7 @@
     const toggle = el("button", "wbw-chart-toggle");
     toggle.type = "button";
     toggle.setAttribute("aria-expanded", open ? "true" : "false");
-    toggle.append(el("span", "wbw-chart-caret"));
+    toggle.append(el("span", "wbw-caret"));
     toggle.append(el("span", null, "额度走势"));
     head.append(toggle);
     head.append(el("span", "wbw-chart-model", "deepseek-v4.1-flash"));
@@ -863,7 +874,9 @@
     const stamp = new Date(data.now || Date.now());
     const p = (x) => String(x).padStart(2, "0");
     $("updated").textContent =
-      `更新于 ${p(stamp.getHours())}:${p(stamp.getMinutes())}:${p(stamp.getSeconds())} · 本页可见时每 30 秒刷新`;
+      // 「重读」而不是「刷新」：这个每 30 秒的动作不发请求、不消耗额度，
+      // 用「刷新」会让人以为它在刷窗口。
+      `更新于 ${p(stamp.getHours())}:${p(stamp.getMinutes())}:${p(stamp.getSeconds())} · 本页可见时每 30 秒自动重读`;
     const note = $("note");
     note.textContent = "";
     note.style.display = "none";
@@ -956,6 +969,32 @@
     load();
     restartTimer();
   }
+
+  // 页脚「说明」的展开/收起。
+  //
+  // 这几行（账本路径 + 两条口径说明）日常用不到，铺在最下面反而挡住视线，
+  // 在 magpie 的视口里还常被切成半行。默认收起，想看再点开。
+  // 复用图表那套 max-height 过渡，开合手感一致。
+  function setupFoot() {
+    const foot = $("foot");
+    const btn = $("footToggle");
+    const body = $("footBody");
+    if (!foot || !btn || !body) return;
+    let open = false;
+    const apply = (next) => {
+      open = next;
+      foot.classList.toggle("collapsed", !open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      setBodyOpen(body, open);
+    };
+    apply(false);
+    btn.addEventListener("click", () => apply(!open));
+  }
+
+  // app.js 是 defer 加载的：执行到这里 DOM 已经解析完，不必等 load。
+  // （挂在 load 上还有个坏处：自检的 DOM 桩不触发 load，页脚就永远
+  // 初始化不了，测试会静默地测不到这段代码。）
+  setupFoot();
 
   window.addEventListener("load", () => {
     const b = $("refresh");

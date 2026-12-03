@@ -15,3 +15,6 @@ Thumbs.db
 
 # 浏览/截图自检的输出目录
 .playwright-mcp/
+
+# 编码助手的会话产物（截图附件、任务状态），不进仓库
+.reasonix/

@@ -430,17 +430,59 @@ body {
 }
 .wbw-empty { padding: 18px 0; text-align: center; }
 
+/* 页脚：默认只留一个「说明」折叠头。
+   原来三行技术细节（账本路径 + 两条口径说明）直接铺在最下面，
+   在 magpie 的视口里常被切成半行，看着像没归属的杂项；
+   而它们只在排查问题时才有用，日常看额度不需要。 */
 .wbw-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 18px;
+  margin-top: 20px;
   padding-top: 12px;
   border-top: 1px solid var(--wbw-line);
   font-size: 11px;
   line-height: 1.6;
   color: var(--wbw-muted);
+}
+
+.wbw-foot-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--wbw-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.wbw-foot-toggle:hover { color: var(--wbw-fg); }
+.wbw-foot-toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--wbw-fg) 55%, transparent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.wbw-foot-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+  opacity: 1;
+  margin-top: 6px;
+  transition:
+    max-height 0.22s cubic-bezier(0.22, 0.61, 0.36, 1),
+    opacity 0.16s ease,
+    margin-top 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
   overflow-wrap: anywhere;
+}
+.wbw-foot-body.collapsed {
+  max-height: 0;
+  opacity: 0;
+  margin-top: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wbw-caret,
+  .wbw-foot-body { transition: none; }
 }
 
 .wbw-foot #src { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
@@ -512,8 +554,10 @@ body {
 }
 
 /* 折叠箭头：展开时朝下（rotate 90°），收起时朝右（0°）。
-   两者只差 90°，过渡沿着最短弧走，不会像转到 180° 那样绕半圈。 */
-.wbw-chart-caret {
+   两者只差 90°，过渡沿着最短弧走，不会像转到 180° 那样绕半圈。
+   图表与页脚共用这一个类，开合手感才一致。 */
+.wbw-caret {
+  flex: none;
   width: 0;
   height: 0;
   border-left: 4px solid currentColor;
@@ -522,7 +566,8 @@ body {
   transform: rotate(90deg);
   transition: transform 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
-.wbw-chart.collapsed .wbw-chart-caret { transform: rotate(0deg); }
+.wbw-chart.collapsed .wbw-caret { transform: rotate(0deg); }
+.wbw-foot.collapsed .wbw-caret { transform: rotate(0deg); }
 
 /* 图表内容的高度过渡。
    不能用 display: none —— 那会让开合变成瞬移。这里用 max-height + opacity：
@@ -544,7 +589,7 @@ body {
 }
 /* 用户偏好减少动态效果：直接显示，不播高度与淡入淡出 */
 @media (prefers-reduced-motion: reduce) {
-  .wbw-chart-caret,
+  .wbw-caret,
   .wbw-chart-body { transition: none; }
 }
 
