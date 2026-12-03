@@ -13,16 +13,20 @@
 <body>
   <main class="wbw">
     <header class="wbw-head">
-      <div>
+      <div class="wbw-title">
         <h1>WorkBuddy 24h 窗口</h1>
         <p class="wbw-sub">deepseek-v4.1-flash · 每个账号 2 亿 token / 24 小时</p>
+        <p class="wbw-updated" id="updated">—</p>
       </div>
       <div class="wbw-actions">
-        <span class="wbw-updated" id="updated">—</span>
-        <button type="button" id="toggleMask" class="wbw-btn wbw-btn-mode">账号：显示</button>
-        <button type="button" id="toggleMode" class="wbw-btn wbw-btn-mode">显示：已用</button>
-        <button type="button" id="refreshAll" class="wbw-btn wbw-btn-refresh" title="给每个已知账号各发一条最小请求，刷新窗口状态（每个账号约消耗 1 个 token）">刷新窗口</button>
-        <button type="button" id="refresh" class="wbw-btn" title="重新读取本页数据，更新 token、积分和窗口状态（不发起请求、不消耗额度）">刷新用量</button>
+        <div class="wbw-group" role="group" aria-label="显示选项">
+          <button type="button" id="toggleMask" class="wbw-btn wbw-btn-mode">账号：显示</button>
+          <button type="button" id="toggleMode" class="wbw-btn wbw-btn-mode">显示：已用</button>
+        </div>
+        <div class="wbw-group" role="group" aria-label="刷新">
+          <button type="button" id="refreshAll" class="wbw-btn wbw-btn-refresh" title="给每个已知账号各发一条最小请求，刷新窗口状态（每个账号约消耗 1 个 token）">刷新窗口</button>
+          <button type="button" id="refresh" class="wbw-btn" title="重新读取本页数据，更新 token、积分和窗口状态（不发起请求、不消耗额度）">刷新用量</button>
+        </div>
       </div>
     </header>
 

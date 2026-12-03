@@ -18,6 +18,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { windowOf, CAP, SPAN } from "./window.mjs";
+// seriesOf 在 snapshot.mjs 里（它依赖账本行的字段口径）。snapshot.mjs 的
+// 顶层只有 import 与纯函数定义，不会触发任何 IO，可以安全引入。
+import { seriesOf } from "./snapshot.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LIVE = process.argv.includes("--live");
@@ -44,8 +47,20 @@ const ok200 = (t, tok, credits) => ({
 function fixture() {
   const now = Date.parse("2026-12-01T20:00:00+08:00");
   const defs = [
-    // 正常进行中，用掉约 45%
-    { name: "浮槎.Z", known: true, order: 1, first: false, rows: [ok200(now - 6 * H, 9e7, 183.4)] },
+    // 正常进行中，用掉约 45%。
+    // 给足几条请求：折线图至少要两个采样点才成线，真实账本里每个账号
+    // 也是几百条请求，一条请求的 fixture 覆盖不到绘图路径。
+    {
+      name: "浮槎.Z",
+      known: true,
+      order: 1,
+      first: false,
+      rows: [
+        ok200(now - 6 * H, 3e7, 60.2),
+        ok200(now - 4 * H, 2e7, 41.1),
+        ok200(now - 2 * H, 4e7, 82.1),
+      ],
+    },
     // 已限流：429 点名的 reset 还在 2 小时后
     {
       name: "166****2114",
@@ -86,6 +101,8 @@ function fixture() {
       known: d.known,
       order: d.order,
       first: d.first,
+      // 走势序列用生产同一个函数算，fixture 才不会与线上口径分叉
+      series: seriesOf(d.rows, w, now),
       window: w
         ? {
             start: w.start,
@@ -144,23 +161,62 @@ if (LIVE) {
 let clockSkew = 0;
 const FROZEN = Number(data.now) || Date.now();
 
-const makeEl = (tag) => ({
-  tagName: tag,
-  className: "",
-  textContent: "",
-  children: [],
-  style: {},
-  id: "",
-  title: "",
-  // 动画路径里会用 offsetWidth 逼一次重排，桩上给个非零读数免得算出 NaN
-  offsetWidth: 120,
-  append(...c) {
-    this.children.push(...c);
-  },
-  remove() {},
-  addEventListener() {},
-  setAttribute() {},
-});
+const makeEl = (tag) => {
+  const node = {
+    tagName: String(tag).toUpperCase(),
+    className: "",
+    textContent: "",
+    children: [],
+    style: {},
+    id: "",
+    title: "",
+    attrs: {},
+    // 记下 addEventListener 的回调：点击展开/收起要有办法在自检里触发
+    listeners: {},
+    // 动画路径里会用 offsetWidth 逼一次重排，桩上给个非零读数免得算出 NaN
+    offsetWidth: 120,
+    append(...c) {
+      this.children.push(...c);
+    },
+    remove() {},
+    addEventListener(type, fn) {
+      (this.listeners[type] ||= []).push(fn);
+    },
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+      // SVG 用 setAttribute("class", …) 而不是 className：
+      // 桩上把两者对齐，findClass 这类按 className 找节点的断言才看得见。
+      if (k === "class") this.className = String(v);
+    },
+    getAttribute(k) {
+      return k in this.attrs ? this.attrs[k] : null;
+    },
+    click() {
+      for (const fn of this.listeners.click || []) fn({ target: this });
+    },
+  };
+  // 页面用 classList.toggle("collapsed", bool) 控制图表开合，
+  // 桩上必须真的把 class 写回 className，否则断言看不出差异。
+  node.classList = {
+    contains: (c) => String(node.className).split(/\s+/).includes(c),
+    add: (c) => {
+      if (!node.classList.contains(c)) node.className = (node.className + " " + c).trim();
+    },
+    remove: (c) => {
+      node.className = String(node.className)
+        .split(/\s+/)
+        .filter((x) => x && x !== c)
+        .join(" ");
+    },
+    toggle: (c, force) => {
+      const on = force === undefined ? !node.classList.contains(c) : !!force;
+      if (on) node.classList.add(c);
+      else node.classList.remove(c);
+      return on;
+    },
+  };
+  return node;
+};
 
 const nodes = {};
 const store = {};
@@ -171,6 +227,8 @@ let intervalSeq = 0;
 const docHandlers = {};
 const document = {
   createElement: makeEl,
+  // SVG 走 createElementNS；桩上按小写标签名建，断言只看 attrs 与 class
+  createElementNS: (_ns, tag) => makeEl(tag),
   getElementById: (id) => (nodes[id] ||= makeEl("div")),
   head: makeEl("head"),
   visibilityState: "visible",
@@ -407,6 +465,124 @@ R.mode = "used";
   }
 }
 
+// ---- 额度走势折线图 ----
+// 图表是纯 DOM/SVG 生成，不依赖外部库；这几条断言覆盖「画得出来」与
+// 「点得开、收得回」，以及「只画 deepseek-v4.1-flash」。
+console.log("\n=== 额度走势折线图 ===");
+{
+  R.mode = "used";
+  const withSeries = data.accounts.filter((a) => a.window && !a.window.ended && a.series);
+  check("fixture 有可画走势的账号", withSeries.length > 0, String(data.accounts.map((a) => a.name)));
+
+  if (withSeries.length) {
+    const acc = withSeries[0];
+    // 开合是全局偏好：先钉到「收起」，断言才有确定的起点
+    R.setChartOpen(false);
+    const node = R.card(clone(acc));
+    // 默认收起：不生成 SVG，避免每 30 秒白算路径
+    check("默认收起：无 SVG", findClass(node, "wbw-chart-svg").length === 0);
+    check("默认收起：折叠标记在", findClass(node, "wbw-chart").some((n) => String(n.className).includes("collapsed")));
+    check("图表只标注 DeepSeek 模型", flat(node).includes("deepseek-v4.1-flash"));
+
+    // 展开：点一下就要出现 SVG 路径
+    const wrap = findClass(node, "wbw-chart")[0];
+    const toggle = findClass(node, "wbw-chart-toggle")[0];
+    check("有展开按钮", !!toggle && !!toggle.listeners.click?.length);
+    if (toggle) {
+      toggle.click();
+      check("点开后不再折叠", !String(wrap.className).includes("collapsed"));
+      check("点开后按钮标记为展开", toggle.getAttribute("aria-expanded") === "true");
+      check("点开后出现 SVG", findClass(node, "wbw-chart-svg").length === 1);
+    }
+
+    // 收起：再点一下要回到折叠态
+    if (toggle) {
+      toggle.click();
+      check("再点收回折叠", String(wrap.className).includes("collapsed"));
+      check("收起时按钮标记为收起", toggle.getAttribute("aria-expanded") === "false");
+    }
+    // 恢复展开给后面的断言用
+    if (toggle) toggle.click();
+    check("展开状态会记住", R.chartOpen === true);
+
+    // 路径必须全是有限数字：NaN/Infinity 会让整条线消失，且很难察觉
+    const paths = findClass(node, "wbw-chart-line");
+    check("折线路径存在", paths.length === 1);
+    if (paths.length) {
+      const d = paths[0].getAttribute("d");
+      check("路径以 M 开头", /^M\d/.test(String(d)), String(d).slice(0, 40));
+      check("路径里没有 NaN/Infinity", !/NaN|Infinity/.test(String(d)), String(d).slice(0, 80));
+    }
+    // 采样点全部落在 viewBox 内（0..100），越界的点是数据算错了
+    const dots = findClass(node, "wbw-chart-line")[0];
+    if (dots) {
+      const nums = String(dots.getAttribute("d")).match(/-?\d+(?:\.\d+)?/g) || [];
+      const bad = nums.filter((v) => !(Number(v) >= 0 && Number(v) <= 100));
+      check("所有坐标都在 0..100 内", bad.length === 0, bad.slice(0, 5).join(","));
+    }
+
+    // 无障碍标签必须跟视角一致：剩余视角下要报「剩余」的百分比，
+    // 不能把已用值直接写进「剩余」（会把意思读反）。
+    {
+      R.mode = "used";
+      const usedNode = R.card(clone(acc));
+      const usedSvg = findClass(usedNode, "wbw-chart-svg")[0];
+      R.mode = "left";
+      const leftNode = R.card(clone(acc));
+      const leftSvg = findClass(leftNode, "wbw-chart-svg")[0];
+      R.mode = "used";
+      if (usedSvg && leftSvg) {
+        const u = usedSvg.getAttribute("aria-label") || "";
+        const l = leftSvg.getAttribute("aria-label") || "";
+        check("已用视角标签写「已用」", u.includes("已用"), u);
+        check("剩余视角标签写「剩余」", l.includes("剩余"), l);
+        const un = parseFloat((u.match(/(\d+(?:\.\d+)?)%$/) || [])[1]);
+        const ln = parseFloat((l.match(/(\d+(?:\.\d+)?)%$/) || [])[1]);
+        check("剩余 + 已用 ≈ 100%", Math.abs(un + ln - 100) < 0.15, `已用=${un} 剩余=${ln}`);
+      }
+    }
+
+    // 已重置的窗口不画走势（否则会和「已用 0」自相矛盾）
+    const endedAcc = data.accounts.find((a) => a.window && a.window.ended);
+    if (endedAcc) {
+      const en = R.card(clone(endedAcc));
+      check("已重置：不画折线", findClass(en, "wbw-chart-svg").length === 0);
+      check("已重置：给出说明", flat(en).includes("已重置"));
+    }
+  }
+}
+
+// 序列本身：累计值单调不减、抽稀后末点等于总量
+console.log("\n=== 走势序列 ===");
+{
+  const H = 3600e3;
+  const t0 = FROZEN - 5 * H;
+  const w = { start: t0, end: t0 + 24 * H, cap: CAP, refused: false, ended: false };
+  const rows = [];
+  for (let i = 0; i < 5; i++) {
+    rows.push({ t: new Date(t0 + (i + 1) * H).toISOString(), status: 200, in: 1e7, out: 0, cache_read: 0 });
+  }
+  const s = seriesOf(rows, w, FROZEN);
+  check("序列有采样点", Array.isArray(s?.points) && s.points.length > 0, JSON.stringify(s?.points?.length));
+  if (s) {
+    const pcts = s.points.map((p) => p.pct);
+    check("累计百分比单调不减", pcts.every((v, i) => i === 0 || v >= pcts[i - 1] - 1e-9), pcts.join(","));
+    check("末点等于总量", Math.abs(s.points[s.points.length - 1].used - 5e7) < 1, String(s.points[s.points.length - 1].used));
+  }
+  // 抽稀：大量请求也只保留上限内的点数。
+  // 2000 条 × 5 秒 ≈ 2.8 小时，稳稳落在 24h 窗口内；这样断言的「总量」
+  // 才等于真实累计值，而不是被窗口正确裁掉之后的残值。
+  const many = [];
+  for (let i = 0; i < 2000; i++) {
+    many.push({ t: new Date(t0 + i * 5e3).toISOString(), status: 200, in: 1e5, out: 0 });
+  }
+  const big = seriesOf(many, w, FROZEN);
+  check("抽稀到 ≤60 点", big && big.points.length <= 60, String(big?.points?.length));
+  check("抽稀后末点仍等于总量", big && Math.abs(big.points.at(-1).used - 2e8) < 1, String(big?.points?.at(-1)?.used));
+  // 已重置窗口不产出序列
+  check("已重置窗口无序列", seriesOf(rows, { ...w, ended: true }, FROZEN) === null);
+}
+
 // ---- 可见性：只在看着这一页时才每 30 秒刷新 ----
 // 离开就停表（后台不空转），回来先立刻刷一次再重新计时。
 console.log("\n=== 可见性 ===");
@@ -439,7 +615,8 @@ console.log("\n=== 可见性 ===");
 //      disabled，用户只能重开页面。
 console.log("\n=== 健壮性：卡死自愈 ===");
 {
-  const heads = () => document.head.children.filter((s) => s && s.tagName === "script" && s.src);
+  const heads = () =>
+    document.head.children.filter((s) => s && String(s.tagName).toLowerCase() === "script" && s.src);
 
   // 1) loadingScript 自愈
   // 注意：前面的可见性测试已经触发过 load，而沙箱里的 <script> 不会真的

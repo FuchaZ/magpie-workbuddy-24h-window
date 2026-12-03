@@ -7,9 +7,22 @@
   --wbw-muted: color-mix(in srgb, var(--wbw-fg) 55%, transparent);
   --wbw-line: color-mix(in srgb, var(--wbw-fg) 14%, transparent);
   --wbw-card: color-mix(in srgb, var(--wbw-fg) 4%, transparent);
+  --wbw-track: color-mix(in srgb, var(--wbw-fg) 13%, transparent);
   --wbw-ok: #2f9e63;
+  --wbw-ok-solid: #2a8a57;
   --wbw-hot: #d98324;
   --wbw-bad: #d0453c;
+}
+
+/* 深色底下这几种颜色要提亮一档：11px 的注记直接压在原色上对比度不够。
+   实心按钮单独用 --wbw-ok-solid，保证白字还读得清。 */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --wbw-ok: #45bd80;
+    --wbw-ok-solid: #2f8f5f;
+    --wbw-hot: #e5a340;
+    --wbw-bad: #e56b61;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -20,6 +33,7 @@ body {
   background: var(--wbw-bg);
   color: var(--wbw-fg);
   font: 13px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
 .wbw { max-width: 900px; margin: 0 auto; }
@@ -28,15 +42,15 @@ body {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px 16px;
   flex-wrap: wrap;
-  margin-bottom: 4px;
 }
 
 .wbw-head h1 {
   margin: 0;
   font-size: 17px;
   font-weight: 600;
+  line-height: 1.3;
   letter-spacing: -0.01em;
 }
 
@@ -49,27 +63,53 @@ body {
 .wbw-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.wbw-updated { font-size: 11.5px; color: var(--wbw-muted); }
+/* 更新时刻挂在标题块里，不夹在按钮组中间读成标题的一部分 */
+.wbw-updated {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--wbw-muted);
+  white-space: nowrap;
+}
+
+/* 两个按钮一组：视图开关一组、刷新动作一组，组内贴合、组间留白。
+   这样一眼能看出哪些是「切换」、哪些会真发请求。 */
+.wbw-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 
 .wbw-btn {
   font: inherit;
   font-size: 12px;
-  padding: 5px 12px;
+  line-height: 1.2;
+  padding: 6px 12px;
   border-radius: 7px;
   border: 1px solid var(--wbw-line);
   background: var(--wbw-card);
   color: var(--wbw-fg);
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.wbw-btn:hover { border-color: color-mix(in srgb, var(--wbw-fg) 30%, transparent); }
+.wbw-btn:hover {
+  border-color: color-mix(in srgb, var(--wbw-fg) 30%, transparent);
+  background: color-mix(in srgb, var(--wbw-fg) 7%, transparent);
+}
 .wbw-btn:active { transform: translateY(0.5px); }
+.wbw-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--wbw-ok) 70%, transparent);
+  outline-offset: 2px;
+}
 
 /* 已用 / 剩余 切换：做成一个「开关」的样子，点一下换模式 */
 .wbw-btn-mode {
-  min-width: 88px;
+  min-width: 86px;
   font-variant-numeric: tabular-nums;
   color: var(--wbw-ok);
   border-color: color-mix(in srgb, var(--wbw-ok) 45%, transparent);
@@ -89,18 +129,22 @@ body {
 .wbw-btn-refresh {
   color: #fff;
   border-color: transparent;
-  background: var(--wbw-ok);
+  background: var(--wbw-ok-solid);
   font-weight: 600;
 }
-.wbw-btn-refresh:hover { background: color-mix(in srgb, var(--wbw-ok) 85%, #000); }
+.wbw-btn-refresh:hover {
+  background: var(--wbw-ok-solid);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wbw-ok) 22%, transparent);
+}
 .wbw-btn-refresh:disabled {
   opacity: 0.55;
   cursor: default;
+  box-shadow: none;
   transform: none;
 }
 
 .wbw-btn-mini {
-  padding: 2px 8px;
+  padding: 3px 9px;
   font-size: 11px;
   border-radius: 6px;
   white-space: nowrap;
@@ -111,14 +155,24 @@ body {
 .wbw-btn-mini:hover { background: color-mix(in srgb, var(--wbw-ok) 12%, transparent); }
 .wbw-btn-mini:disabled { opacity: 0.6; cursor: default; }
 
-/* 卡片顶部那行刷新结论：窄屏时自己换到下一行，不跟账号名挤 */
+/* 卡片顶部右侧那组：刷新结论 + 单卡按钮。
+   结论先、按钮后，用固定顺序和 min-width:0 保证不会把左边的东西挤跑。 */
+.wbw-card-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+}
 .wbw-refresh-note {
   font-size: 11px;
-  margin-left: auto;
-  max-width: 46%;
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   text-align: right;
-  overflow-wrap: anywhere;
 }
+
 /* 列表上方的一行总结 */
 .wbw-refresh-line {
   margin: 10px 0 0;
@@ -146,21 +200,24 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .wbw-card {
   border: 1px solid var(--wbw-line);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   background: var(--wbw-card);
 }
 
-.wbw-card-top {
+/* 头部只放「账号名 + 徽章」和「结论 + 按钮」两组，百分比已经挪到进度条右侧，
+   所以这两组之间的空隙是稳定的，不会因为徽章变宽而左右漂。 */
+.wbw-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 12px;
+  flex-wrap: wrap;
 }
 
 .wbw-card-id { display: flex; align-items: center; gap: 7px; min-width: 0; }
@@ -174,8 +231,10 @@ body {
 }
 
 .wbw-badge {
+  flex: none;
   font-size: 10.5px;
-  padding: 1px 6px;
+  line-height: 1.5;
+  padding: 1px 7px;
   border-radius: 20px;
   white-space: nowrap;
   border: 1px solid transparent;
@@ -189,22 +248,27 @@ body {
   border-color: var(--wbw-line);
 }
 
-.wbw-pct { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 13px; }
-.wbw-pct-left { color: var(--wbw-ok); }
-.wbw-muted { color: var(--wbw-muted); font-weight: 400; font-size: 12px; }
+/* 进度条 + 百分比：同一行两列，右侧那列宽度固定、数字右对齐，
+   所以所有卡片的百分比都落在同一条竖线上。 */
+.wbw-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0 12px;
+}
 
 .wbw-bar {
   position: relative;
-  height: 6px;
-  border-radius: 3px;
-  margin: 9px 0 11px;
+  height: 8px;
+  border-radius: 999px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--wbw-fg) 11%, transparent);
+  background: var(--wbw-track);
 }
 
 .wbw-fill {
   height: 100%;
-  border-radius: 3px;
+  border-radius: inherit;
   background: var(--wbw-ok);
   /* 刷新时从上一轮的位置滑到新位置，而不是硬跳 */
   transition: width 0.8s cubic-bezier(0.22, 0.61, 0.36, 1);
@@ -214,13 +278,12 @@ body {
 
 /* 这 30 秒新增的那一段：叠在主进度条上，用「前景色斜纹 + 半透明」拉开对比。
    不能用主条自己的绿/橙/红 —— 同色半透明叠在同色上等于没画（实测肉眼完全看不出）。
-   用 --wbw-fg 就自动跟着主题走：深色主题是亮斜纹，亮色主题是暗斜纹，两边都醒目。
-   故意比主条上下各多冒 1px：一眼看出「这块是新长出来的」。 */
+   用 --wbw-fg 就自动跟着主题走：深色主题是亮斜纹，亮色主题是暗斜纹，两边都醒目。 */
 .wbw-fill-delta {
   position: absolute;
   top: 0;
   height: 100%;
-  border-radius: 3px;
+  border-radius: inherit;
   background-image:
     repeating-linear-gradient(
       -55deg,
@@ -244,7 +307,23 @@ body {
   100% { transform: scaleX(1); opacity: 0; }
 }
 
-/* 百分比旁边短暂标出这段增量，1.6 秒后淡掉 */
+.wbw-pct {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1.2;
+  /* 右对齐到固定边界：0.0% 和 100.0% 的右边缘永远在一条线上 */
+  min-width: 3.6em;
+  text-align: right;
+  white-space: nowrap;
+}
+.wbw-pct-left { color: var(--wbw-ok); }
+/* 危险色压在左边色之后：剩余不多时该是橙的，不是绿的 */
+.wbw-pct.hot { color: var(--wbw-hot); }
+.wbw-pct.full { color: var(--wbw-bad); }
+.wbw-pct.wbw-muted { color: var(--wbw-muted); font-weight: 400; font-size: 12px; }
+
+/* 百分比旁边短暂标出这段增量，1.8 秒后淡掉 */
 .wbw-delta-num {
   margin-left: 6px;
   font-size: 11px;
@@ -267,10 +346,11 @@ body {
   .wbw-fill-delta { opacity: 0.7; }
 }
 
+/* 固定 6 列：卡片之间、卡片内部都按同一个栅格排，不会因为标签长短错位。
+   窄屏按 6 → 3 → 2 阶梯降级，而不是让 auto-fit 临时挤成 5 列。 */
 .wbw-grid {
   display: grid;
-  /* 6 格；列宽按内容自适应，最小 104px 保证窄屏也能两列以上 */
-  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px 16px;
 }
 
@@ -284,6 +364,8 @@ body {
 }
 .wbw-warn .wbw-v { color: var(--wbw-bad); }
 
+.wbw-muted { color: var(--wbw-muted); font-weight: 400; font-size: 12px; }
+
 .wbw-none, .wbw-empty {
   margin: 8px 0 2px;
   font-size: 12px;
@@ -294,20 +376,181 @@ body {
 .wbw-foot {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  margin-top: 16px;
-  padding-top: 10px;
+  gap: 4px;
+  margin-top: 18px;
+  padding-top: 12px;
   border-top: 1px solid var(--wbw-line);
   font-size: 11px;
+  line-height: 1.6;
   color: var(--wbw-muted);
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
-.wbw-tip { line-height: 1.5; }
+.wbw-foot #src { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+
+@media (max-width: 760px) {
+  .wbw-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 
 @media (max-width: 520px) {
   body { padding: 14px; }
-  .wbw-refresh-note { max-width: 100%; text-align: left; margin-left: 0; }
-  .wbw-card-top { flex-wrap: wrap; }
-  .wbw-grid { grid-template-columns: repeat(2, 1fr); }
+  .wbw-actions { justify-content: flex-start; gap: 8px; }
+  .wbw-card { padding: 12px 13px; }
+  .wbw-card-head { align-items: flex-start; }
+  /* 结论与按钮一起靠右：别让结论孤零零贴左边，中间空一大片 */
+  .wbw-card-tools {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+  .wbw-refresh-note { max-width: none; text-align: right; }
+  .wbw-grid { gap: 10px 12px; }
+}
+
+/* 很窄时三列会把「等待首次使用」这类长文案挤断，退回两列 */
+@media (max-width: 380px) {
+  .wbw-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---- 额度走势折线图 ----
+
+   画法跟 magpie 官方的额度历史页一致：横轴是完整窗口（开窗 → 重置），
+   纵轴是百分比，配一条「匀速用完」的参考虚线；只画 deepseek-v4.1-flash。
+   纯内联 SVG：插件页的 CSP 不允许引外部图表库。 */
+
+.wbw-chart {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--wbw-line);
+}
+
+.wbw-chart-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 整行都是按钮：点标题或箭头都能开合，鼠标指针和键盘焦点都跟着走 */
+.wbw-chart-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--wbw-muted);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.wbw-chart-toggle:hover { color: var(--wbw-fg); }
+.wbw-chart-toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--wbw-ok) 70%, transparent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 折叠箭头：展开时朝下，收起时朝右 */
+.wbw-chart-caret {
+  width: 0;
+  height: 0;
+  border-left: 4px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transform: rotate(90deg);
+  transition: transform 0.15s ease;
+}
+.wbw-chart.collapsed .wbw-chart-caret { transform: rotate(0deg); }
+.wbw-chart.collapsed .wbw-chart-body { display: none; }
+
+.wbw-chart-model {
+  font-size: 11px;
+  color: var(--wbw-muted);
+  white-space: nowrap;
+}
+
+.wbw-chart-body { margin-top: 8px; }
+
+.wbw-chart-svg {
+  display: block;
+  width: 100%;
+  height: 140px;
+  overflow: visible;
+}
+
+/* 横向网格线：只给 0 / 50 / 100 三条，多了会喧宾夺主 */
+.wbw-chart-grid { stroke: var(--wbw-line); stroke-width: 1; }
+/* 描边不随 SVG 拉伸变形 —— 否则宽屏上折线会被拉成一条粗带 */
+.wbw-chart-ref,
+.wbw-chart-line,
+.wbw-chart-grid { vector-effect: non-scaling-stroke; }
+
+.wbw-chart-ref {
+  stroke: color-mix(in srgb, var(--wbw-muted) 70%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  fill: none;
+}
+
+.wbw-chart-area { fill: color-mix(in srgb, var(--wbw-ok) 16%, transparent); }
+
+.wbw-chart-line {
+  stroke: var(--wbw-ok);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  fill: none;
+}
+.wbw-chart-line.hot { stroke: var(--wbw-hot); }
+.wbw-chart-line.full { stroke: var(--wbw-bad); }
+
+/* 当前时刻那一点：一根竖线，比圆点在横向拉伸下更可靠 */
+.wbw-chart-now {
+  stroke: color-mix(in srgb, var(--wbw-fg) 45%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.wbw-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--wbw-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wbw-chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--wbw-muted);
+}
+.wbw-chart-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--wbw-ok);
+  flex: none;
+}
+.wbw-chart-dot.hot { background: var(--wbw-hot); }
+.wbw-chart-dot.full { background: var(--wbw-bad); }
+.wbw-chart-legend b {
+  color: var(--wbw-fg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.wbw-chart-empty {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--wbw-muted);
 }

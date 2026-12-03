@@ -154,6 +154,88 @@ export function rowsInWindow(rows, w) {
   });
 }
 
+// 额度走势的采样点上限。账本 48 小时能装下上千条请求，全塞进 data.js 会让
+// 页面每 30 秒重载的脚本体积暴涨（实测每窗 1500+ 条）。抽到 ~60 个点，
+// 折线看起来仍然平滑，脚本却小一个数量级。
+const SERIES_MAX = 60;
+
+// 一个账号的历史额度走势：把窗口内的成功请求按时间累计成折线。
+//
+// 只算 deepseek-v4.1-flash（readLedger 已经按 isModel 过滤过），这是页面
+// 「只做 DeepSeek」的口径来源 —— 别的模型不进这条线。
+//
+// 关键取舍：
+//   - 第一个点放在窗口起点：windowOf 的窗口起点本来就是「窗口内第一条成功
+//     请求」，所以这个点通常与第一条请求同一时刻、合并成它的累计值；
+//     只有当起点早于第一条请求时才会看到 used=0 的起点。
+//   - 只累计 token（in + cache_read + out，与 windowOf 同一口径）：
+//     credits 在部分账本行里缺失，混进来会让曲线出现假的平台期。
+//   - 抽稀用「等步长取点 + 必留最后一个点」：等步长保证形状不变形，
+//     必留末点保证曲线终点等于卡片上的当前值。
+//   - **已重置（ended）不画折线**：那个窗口已经没有进行中的用量，卡片上
+//     「已用 token」是 0，再画一条涨到 5000 万的曲线会自相矛盾（上一轮遗留
+//     的问题正是这个）。返回 null 让页面显示「本窗口已重置，无走势」。
+export function seriesOf(rows, w, now = Date.now()) {
+  if (!w) return null;
+  // 已重置：用过的量属于上一个窗口，不属于「当前」这个已经翻篇的窗口
+  if (w.ended) return null;
+  const start = w.start;
+  // 窗口的完整跨度是 [start, w.end)：横轴要按「整个窗口」画，右侧那段
+  // 未来还没走完的部分才有意义（官方页面也是这么画的）。
+  // 采样只取到 now：未来的数据本就不存在。
+  const winEnd = w.end > start ? w.end : start + 1;
+  const dataEnd = Math.min(winEnd, now);
+  if (!(dataEnd > start)) {
+    return { start, end: winEnd, points: [{ t: start, used: 0, pct: 0 }] };
+  }
+
+  const hits = (Array.isArray(rows) ? rows : [])
+    .filter((r) => Number(r.status) === 200)
+    .map((r) => ({ t: Date.parse(r.t), v: (Number(r.in) || 0) + (Number(r.cache_read) || 0) + (Number(r.out) || 0) }))
+    .filter((x) => Number.isFinite(x.t) && x.t >= start && x.t <= dataEnd)
+    .sort((a, b) => a.t - b.t);
+
+  const cap = w.cap || CAP;
+  const points = [{ t: start, used: 0, pct: 0 }];
+  let acc = 0;
+  for (const h of hits) {
+    acc += h.v;
+    points.push({ t: h.t, used: acc, pct: (acc / cap) * 100 });
+  }
+
+  // 已经足够短就不抽稀，保留全部真实点
+  if (points.length <= SERIES_MAX) return { start, end: winEnd, points: prune(points) };
+
+  // 抽稀：按索引等步长，强制保留首尾
+  const step = (points.length - 1) / (SERIES_MAX - 1);
+  const out = [];
+  for (let i = 0; i < SERIES_MAX; i++) out.push(points[Math.round(i * step)]);
+  return { start, end: winEnd, points: prune(out) };
+}
+
+// 去掉时间戳重复的相邻点（同一毫秒多条请求时折线会退化），
+// 并保证 used 单调不减 —— 脏数据里的负 token 不该让曲线回头。
+function prune(list) {
+  const out = [];
+  for (const p of list) {
+    const prev = out[out.length - 1];
+    if (prev && p.t <= prev.t) {
+      // 同一时刻：保留更大的累计值（多条请求落在同一秒）
+      if (p.used > prev.used) {
+        prev.used = p.used;
+        prev.pct = p.pct;
+      }
+      continue;
+    }
+    if (prev && p.used < prev.used) {
+      out.push({ t: p.t, used: prev.used, pct: prev.pct });
+      continue;
+    }
+    out.push(p);
+  }
+  return out;
+}
+
 export function snapshot() {
   const acc = accounts();
   const led = readLedger();
@@ -188,12 +270,17 @@ export function snapshot() {
         creditsKnown = true;
       }
     }
+    const series = seriesOf(rows, w, now);
     out.push({
       name,
       key: entry?.key || "",
       known: !!entry,
       order: meta?.order ?? 9999,
       first: !!meta?.first,
+      // 额度走势：只含 deepseek-v4.1-flash 的累计用量。
+      // 放在账号级别而不是窗口级别：窗口翻篇后曲线换成新窗口的，
+      // 页面只需要看「当前这个窗口」怎么涨。
+      series,
       window: w
         ? {
             start: w.start,

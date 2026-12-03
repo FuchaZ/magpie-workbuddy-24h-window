@@ -275,6 +275,192 @@
     return { tone: "bad", text: String(hit.error || "刷新失败").slice(0, 80) };
   }
 
+  // ---- 额度走势折线图 ----
+  //
+  // 画法与 magpie 官方的额度历史页对齐：横轴是完整窗口（开窗 → 重置），
+  // 纵轴是百分比，另有一条「匀速用完」的参考虚线，一眼就能看出实际用量
+  // 比匀速线快还是慢。
+  //
+  // 为什么用内联 SVG 而不是 canvas / 图表库：插件页 CSP 不允许外链，
+  // canvas 还要处理 devicePixelRatio 与重排重绘。SVG 用 viewBox + 百分比
+  // 坐标，宽度随便变都不需要重新计算。
+  const CHART_KEY = "wbw.chart.open";
+  // 默认收起：卡片列表本身才是主视图，图是「想看细节时再展开」的
+  let chartOpen = false;
+  try {
+    chartOpen = localStorage.getItem(CHART_KEY) === "1";
+  } catch {}
+  // 本次渲染画出的所有图表（{ wrap, toggle }）。
+  // 用数组而不是 querySelectorAll：一键切换所有卡片时不必遍历整个文档，
+  // 也不会碰巧抓到页面里别的同名字节点。
+  let chartNodes = [];
+
+  function applyChartOpen(open) {
+    chartOpen = open;
+    try {
+      localStorage.setItem(CHART_KEY, open ? "1" : "0");
+    } catch {}
+    for (const n of chartNodes) {
+      n.wrap.classList.toggle("collapsed", !open);
+      n.toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      // 展开时才真正算路径：收起状态一致保持空 body
+      if (open && n.paint) n.paint();
+    }
+  }
+
+  // 折线图按需绘制：收起时完全不生成 SVG，免得每 30 秒轮询都白算一遍路径。
+  // 每次 render 都会重建整个列表，所以「画过没有」记在闭包里就够。
+  function chartBlock(acc, w, ended, toneCls) {
+    const wrap = el("div", "wbw-chart" + (chartOpen ? "" : " collapsed"));
+
+    const head = el("div", "wbw-chart-head");
+    const toggle = el("button", "wbw-chart-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", chartOpen ? "true" : "false");
+    toggle.append(el("span", "wbw-chart-caret"));
+    toggle.append(el("span", null, "额度走势"));
+    // 展开/收起只动 DOM，不重画整个列表：重画会把增量动画重置掉
+    toggle.addEventListener("click", () => applyChartOpen(!chartOpen));
+    head.append(toggle);
+    head.append(el("span", "wbw-chart-model", "deepseek-v4.1-flash"));
+    wrap.append(head);
+
+    const body = el("div", "wbw-chart-body");
+    wrap.append(body);
+
+    let painted = false;
+    const paint = () => {
+      if (painted) return;
+      painted = true;
+      const s = acc.series;
+      if (ended) {
+        body.append(el("p", "wbw-chart-empty", "本窗口已重置，暂无走势。下一次使用会重新开始记录。"));
+        return;
+      }
+      if (!s || !Array.isArray(s.points) || s.points.length < 2) {
+        body.append(el("p", "wbw-chart-empty", "数据不足：这个窗口还没有足够的请求画成走势。"));
+        return;
+      }
+      // 顺序与官方额度历史一致：图 → 时间轴 → 图例
+      body.append(chartSvg(s, toneCls));
+      body.append(chartAxis(s));
+      body.append(chartLegend(s, toneCls));
+    };
+
+    chartNodes.push({ wrap, toggle, paint });
+    if (chartOpen) paint();
+    return wrap;
+  }
+
+  // 把采样点映射到 0..100 的百分比坐标。
+  //
+  // 纵轴两种视角：
+  //   - 已用：0% 在底、100% 在顶（用得多就画得高）
+  //   - 剩余：反过来（剩得少就画得低）
+  // 这样曲线形状与卡片上的百分比读数是同一套意思。
+  function chartSvg(series, toneCls) {
+    const SVG = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("class", "wbw-chart-svg");
+    // viewBox 用 0..100 × 0..100，配 preserveAspectRatio="none" 让宽度自适应
+    svg.setAttribute("viewBox", "0 0 100 100");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("role", "img");
+
+    const pts = series.points;
+    const t0 = series.start;
+    // 横轴铺满整个窗口（开窗 → 重置）。右侧还没走完的时间留空，
+    // 一眼就能看出「现在走到窗口的几分之几」，和官方页面一致。
+    const t1 = Math.max(series.end, t0 + 1);
+    const spanT = t1 - t0;
+    const x = (t) => ((t - t0) / spanT) * 100;
+    // 已用视角直接用 pct；剩余视角取反。clamp 防止脏数据越界
+    const yUsed = (p) => 100 - Math.max(0, Math.min(100, p));
+    const y = mode === "left" ? (p) => yUsed(100 - p) : yUsed;
+
+    // 无障碍标签要跟当前视角的读数一致：剩余视角下 55.7% 已用等于 44.3% 剩余，
+    // 直接把已用值写进「剩余」里会读成反的。
+    const lastPct = pts[pts.length - 1].pct;
+    const lastShown = mode === "left" ? Math.max(0, 100 - lastPct) : lastPct;
+    svg.setAttribute(
+      "aria-label",
+      `deepseek-v4.1-flash 额度走势：${mode === "left" ? "剩余" : "已用"} ${lastShown.toFixed(1)}%`,
+    );
+
+    // 0 / 50 / 100 三条横线
+    for (const v of [0, 50, 100]) {
+      const line = document.createElementNS(SVG, "line");
+      line.setAttribute("class", "wbw-chart-grid");
+      line.setAttribute("x1", "0");
+      line.setAttribute("x2", "100");
+      line.setAttribute("y1", String(yUsed(v)));
+      line.setAttribute("y2", String(yUsed(v)));
+      svg.append(line);
+    }
+
+    // 「匀速用完」参考线：从窗口起点 0% 到窗口终点 100%。
+    // 已用视角从左下到右上；剩余视角反过来。
+    const ref = document.createElementNS(SVG, "line");
+    ref.setAttribute("class", "wbw-chart-ref");
+    const refY0 = mode === "left" ? yUsed(100) : yUsed(0);
+    const refY1 = mode === "left" ? yUsed(0) : yUsed(100);
+    ref.setAttribute("x1", "0");
+    ref.setAttribute("y1", String(refY0));
+    ref.setAttribute("x2", "100");
+    ref.setAttribute("y2", String(refY1));
+    svg.append(ref);
+
+    // 面积 + 折线。面积只铺到「最后一个采样点」，右边留白 ——
+    // 拿未来的一半填满会让曲线看起来像已经用完了。
+    const coords = pts.map((p) => [x(p.t), y(p.pct)]);
+    const lineD = coords.map(([cx, cy], i) => `${i ? "L" : "M"}${cx.toFixed(2)} ${cy.toFixed(2)}`).join(" ");
+    const lastX = coords[coords.length - 1][0];
+    const firstX = coords[0][0];
+    const areaD = `${lineD} L${lastX.toFixed(2)} 100 L${firstX.toFixed(2)} 100 Z`;
+
+    const area = document.createElementNS(SVG, "path");
+    area.setAttribute("class", "wbw-chart-area");
+    area.setAttribute("d", areaD);
+    svg.append(area);
+
+    const line = document.createElementNS(SVG, "path");
+    line.setAttribute("class", "wbw-chart-line" + (toneCls || ""));
+    line.setAttribute("d", lineD);
+    svg.append(line);
+
+    // 数据画到哪儿：一根竖虚线，右侧空白就是「窗口还没走完」的部分
+    if (lastX < 99.5) {
+      const nowLine = document.createElementNS(SVG, "line");
+      nowLine.setAttribute("class", "wbw-chart-now");
+      nowLine.setAttribute("x1", lastX.toFixed(2));
+      nowLine.setAttribute("x2", lastX.toFixed(2));
+      nowLine.setAttribute("y1", "0");
+      nowLine.setAttribute("y2", "100");
+      svg.append(nowLine);
+    }
+    return svg;
+  }
+
+  // 图例：模型名写在标题右侧了，这里不再重复，只报当前读数。
+  function chartLegend(series, toneCls) {
+    const row = el("div", "wbw-chart-legend");
+    row.append(el("span", "wbw-chart-dot" + (toneCls || "")));
+    const last = series.points[series.points.length - 1];
+    const v = mode === "left" ? Math.max(0, 100 - last.pct) : last.pct;
+    row.append(el("span", null, mode === "left" ? "当前剩余" : "当前已用"));
+    row.append(el("b", null, v.toFixed(1) + "%"));
+    return row;
+  }
+
+  // 时间轴：左端是开窗时刻，右端是重置时刻。
+  // 顺序与官方一致：图 → 时间轴 → 图例。
+  function chartAxis(series) {
+    const row = el("div", "wbw-chart-axis");
+    row.append(el("span", null, fmtTime(series.start)));
+    row.append(el("span", null, fmtTime(series.end)));
+    return row;
+  }
+
   function card(acc) {
     const w = acc.window;
     // 窗口是否已经重置过：快照里明确算了（ended），或者快照本身过期了
@@ -284,7 +470,7 @@
     const ended = !!w && (w.ended || stale);
 
     const box = el("section", "wbw-card");
-    const top = el("div", "wbw-card-top");
+    const top = el("div", "wbw-card-head");
 
     const left = el("div", "wbw-card-id");
     left.append(el("span", "wbw-name", showName(acc.name)));
@@ -311,22 +497,16 @@
     const grew = continuous && !w.refused && shift > 0.05;
     const shrank = continuous && !w.refused && shift < -0.05;
 
-    if (w) {
-      const span = el("span", "wbw-pct" + (mode === "left" ? " wbw-pct-left" : ""), shown.toFixed(1) + "%");
-      // 百分比后面短暂标出这段新增，1.5 秒后自己淡掉
-      if (grew || shrank) {
-        span.append(
-          el("span", "wbw-delta-num", (shift > 0 ? "+" : "−") + Math.abs(shift).toFixed(1) + "%"),
-        );
-      }
-      top.append(span);
-    } else {
-      top.append(el("span", "wbw-pct wbw-muted", "无进行中窗口"));
-    }
-
     // ---- 单账号「刷新额度」----
     // 只给登录表里认得的账号按钮：账本里冒出来的野名字没有可发的 token。
     const note = cardRefreshNote(acc, currentData);
+    const tools = el("div", "wbw-card-tools");
+    // 这轮的结论（成功 / 仍被限流并给出官方重置时间 / 失败原因）
+    let hasTools = false;
+    if (note && note.tone !== "busy") {
+      tools.append(el("span", "wbw-refresh-note wbw-refresh-" + note.tone, note.text));
+      hasTools = true;
+    }
     if (acc.known) {
       const btn = el("button", "wbw-btn wbw-btn-mini", note && note.tone === "busy" ? "刷新中" : "刷新额度");
       btn.type = "button";
@@ -335,12 +515,11 @@
       btn.addEventListener("click", () => {
         requestRefresh(acc.name);
       });
-      top.append(btn);
+      tools.append(btn);
+      hasTools = true;
     }
-    // 这轮的结论（成功 / 仍被限流并给出官方重置时间 / 失败原因）
-    if (note && note.tone !== "busy") {
-      top.append(el("span", "wbw-refresh-note wbw-refresh-" + note.tone, note.text));
-    }
+    // 有内容才占位：没有账号按钮、也没有结论的卡片，右侧不留空槽
+    if (hasTools) top.append(tools);
     box.append(top);
 
     if (w) {
@@ -385,7 +564,22 @@
         bar.append(seg);
       }
 
-      box.append(bar);
+      // 百分比与进度条同一行：右侧那列宽度固定、数字右对齐，
+      // 所以不管左边徽章是「已限流」还是「已重置」，所有卡片的百分比都对齐。
+      const meter = el("div", "wbw-meter");
+      // 颜色沿用进度条的判断：限流红、用得多橙。已重置是中性状态
+      // （cls 为空），不该染成红的 —— 那不是出错，只是窗口翻篇了。
+      const tone = cls.includes("full") ? " full" : cls.includes("hot") ? " hot" : "";
+      const pctCls = "wbw-pct" + (mode === "left" ? " wbw-pct-left" : "") + tone;
+      const pctSpan = el("span", pctCls, shown.toFixed(1) + "%");
+      // 百分比后面短暂标出这段新增，1.8 秒后自己淡掉
+      if (grew || shrank) {
+        pctSpan.append(
+          el("span", "wbw-delta-num", (shift > 0 ? "+" : "−") + Math.abs(shift).toFixed(1) + "%"),
+        );
+      }
+      meter.append(bar, pctSpan);
+      box.append(meter);
 
       const grid = el("div", "wbw-grid");
       const cell = (label, value, cls) => {
@@ -393,10 +587,14 @@
         c.append(el("span", "wbw-k", label), el("span", "wbw-v", value));
         return c;
       };
+      // 已重置的窗口没有进行中的用量：token 与积分都归零，否则会出现
+      // 「已用 token 5000 万 / 0.0%」这种自相矛盾的读数。上次窗口用了多少
+      // 是另一个问题，要看得改标签（「上次已用」），不能混在「已用」里。
+      const usedShown = ended ? 0 : mode === "left" ? w.left : w.used;
       grid.append(
-        cell(mode === "left" ? "剩余 token" : "已用 token", nfmt(mode === "left" ? w.left : w.used)),
+        cell(mode === "left" ? "剩余 token" : "已用 token", nfmt(usedShown), ended ? "wbw-muted" : ""),
         cell("上限", compact(w.cap)),
-        cell("已用积分", w.credits == null ? "—" : nfmt(w.credits)),
+        cell("已用积分", ended || w.credits == null ? "—" : nfmt(w.credits)),
         // 窗口开始时恢复「上一个」的起点没有意义：已重置的窗口下一次使用才开窗
         cell(ended ? "上次开始" : "窗口开始", fmtTime(w.start)),
         // 拆成两格：合成一格时长文本会被列宽挤掉尾巴
@@ -404,8 +602,10 @@
         cell(ended ? "状态" : "距离重置", ended ? "等待首次使用" : until(w.end), w.refused ? "wbw-warn" : ""),
       );
       box.append(grid);
+      // 额度走势：放在数值之后、卡片底部，展开时向下撑开，不挤压进度条
+      box.append(chartBlock(acc, w, ended, tone));
     } else {
-      box.append(el("p", "wbw-none", "该账号最近 24 小时内没有成功调用，或窗口尚未开始。"));
+      box.append(el("p", "wbw-none", "无进行中窗口：该账号最近 24 小时内没有成功调用，或窗口尚未开始。"));
     }
 
     // 记下这一轮画到的位置，下一轮（30 秒后）拿它算增量
@@ -423,6 +623,9 @@
     currentData = data;
     const list = $("list");
     list.textContent = "";
+    // 列表要整体重建，图表节点的引用也跟着换一轮：
+    // 不清空的话，一键切换会去动已经不在文档里的旧节点。
+    chartNodes = [];
     const accs = data.accounts || [];
     if (!accs.length) {
       list.append(el("p", "wbw-empty", "没有读到 WorkBuddy 账号。确认已在 magpie 登录国内版账号。"));
@@ -675,6 +878,14 @@
       // 可见性那条逻辑：隐藏时停表，回来立刻刷一次并重新计时
       onShown,
       onHidden,
+      // 折线图的开合是全局偏好（localStorage）：自检要能确定地设置它，
+      // 否则前一张卡片点过之后，后面那几张的初始状态就说不清了。
+      get chartOpen() {
+        return chartOpen;
+      },
+      setChartOpen(open) {
+        applyChartOpen(!!open);
+      },
       get pageVisible() {
         return pageVisible;
       },

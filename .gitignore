@@ -12,3 +12,6 @@ node_modules/
 .DS_Store
 Thumbs.db
 *.log
+
+# 浏览/截图自检的输出目录
+.playwright-mcp/
