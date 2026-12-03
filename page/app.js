@@ -466,7 +466,8 @@
     const areaD = `${lineD} L${lastX.toFixed(2)} 100 L${firstX.toFixed(2)} 100 Z`;
 
     const area = document.createElementNS(SVG, "path");
-    area.setAttribute("class", "wbw-chart-area");
+    // 面积跟随曲线色系：橙色曲线配绿色面积会显得两块颜色打架
+    area.setAttribute("class", "wbw-chart-area" + (toneCls || ""));
     area.setAttribute("d", areaD);
     svg.append(area);
 
@@ -730,7 +731,9 @@
       // 颜色沿用进度条的判断：限流红、用得多橙。已重置是中性状态
       // （cls 为空），不该染成红的 —— 那不是出错，只是窗口翻篇了。
       const tone = cls.includes("full") ? " full" : cls.includes("hot") ? " hot" : "";
-      const pctCls = "wbw-pct" + (mode === "left" ? " wbw-pct-left" : "") + tone;
+      // 不再区分「剩余视角用绿色」：两种视角都是同一套中性读数，
+      // 只有吃紧（hot/full）时才上色
+      const pctCls = "wbw-pct" + tone;
       const pctSpan = el("span", pctCls, shown.toFixed(1) + "%");
       // 百分比后面短暂标出这段新增，1.8 秒后自己淡掉
       if (grew || shrank) {

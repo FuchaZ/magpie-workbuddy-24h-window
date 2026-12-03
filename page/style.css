@@ -1,5 +1,19 @@
 /* 页面样式。跟着 magpie 主题走：优先用 bridge 注入的 --magpie-* 变量，
    没有时退回系统色。 */
+/* 配色分工（重要，改之前先读）：
+
+   绿色只留给「图形与状态」，不拿来写字。
+   早先绿被用在模式按钮、刷新按钮、百分比、图例圆点、增量数字上，
+   一屏七八处绿，反而没有一处能起到强调作用 —— 真正该注意的橙色
+   警告混在里面也看不出来了。
+
+   现在的分工：
+     绿色  → 进度条填充、图表线条与面积、健康状态点
+     中性  → 所有文字；交互控件靠边框与底色区分，不靠染色
+     橙/红 → 只有真的需要警惕时才出现（限流、额度吃紧）
+
+   这么做还有个好处：magpie 的强调色是蓝的，若哪天把 --wbw-ok 绑过去，
+   这里的绿字会全部变成蓝字，页面会花。现在文字是中性色，不受影响。 */
 :root {
   color-scheme: light dark;
   --wbw-bg: var(--magpie-bg, Canvas);
@@ -8,10 +22,21 @@
   --wbw-line: color-mix(in srgb, var(--wbw-fg) 14%, transparent);
   --wbw-card: color-mix(in srgb, var(--wbw-fg) 4%, transparent);
   --wbw-track: color-mix(in srgb, var(--wbw-fg) 13%, transparent);
+
+  /* 图形用的绿：只出现在填充、描边、圆点上 */
   --wbw-ok: #2f9e63;
+  /* 实心按钮底（深一档，保证白字对比度） */
   --wbw-ok-solid: #2a8a57;
+  /* 中性文字按钮的悬停底 */
+  --wbw-soft: color-mix(in srgb, var(--wbw-fg) 7%, transparent);
+
+  /* 图形用的橙/红 */
   --wbw-hot: #d98324;
   --wbw-bad: #d0453c;
+  /* 文字用的橙/红：压深一档。11-12px 的小字压在浅底上，
+     直接用图形色（#d98324）对比度只有 3.2:1，达不到 4.5:1。 */
+  --wbw-hot-text: #a55f10;
+  --wbw-bad-text: #b03a32;
 }
 
 /* 深色底下这几种颜色要提亮一档：11px 的注记直接压在原色上对比度不够。
@@ -22,6 +47,9 @@
     --wbw-ok-solid: #2f8f5f;
     --wbw-hot: #e5a340;
     --wbw-bad: #e56b61;
+    /* 深底反过来：文字要比图形更亮才看得清 */
+    --wbw-hot-text: #f0b45c;
+    --wbw-bad-text: #f08078;
   }
 }
 
@@ -103,19 +131,20 @@ body {
 }
 .wbw-btn:active { transform: translateY(0.5px); }
 .wbw-btn:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--wbw-ok) 70%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--wbw-fg) 55%, transparent);
   outline-offset: 2px;
 }
 
-/* 已用 / 剩余 切换：做成一个「开关」的样子，点一下换模式 */
+/* 已用 / 剩余 切换：做成一个「开关」的样子，点一下换模式。
+   用中性色：它只是个视角切换，不该比进度条还抢眼。 */
 .wbw-btn-mode {
   min-width: 86px;
   font-variant-numeric: tabular-nums;
-  color: var(--wbw-ok);
-  border-color: color-mix(in srgb, var(--wbw-ok) 45%, transparent);
-  background: color-mix(in srgb, var(--wbw-ok) 10%, transparent);
+  color: var(--wbw-fg);
+  border-color: color-mix(in srgb, var(--wbw-fg) 22%, transparent);
+  background: var(--wbw-soft);
 }
-.wbw-btn-mode:hover { background: color-mix(in srgb, var(--wbw-ok) 18%, transparent); }
+.wbw-btn-mode:hover { background: color-mix(in srgb, var(--wbw-fg) 12%, transparent); }
 
 /* 打码开关打开时用琥珀色，和「显示模式」区分开 */
 .wbw-btn-mode.on {
@@ -124,6 +153,22 @@ body {
   background: color-mix(in srgb, var(--wbw-hot) 14%, transparent);
 }
 .wbw-btn-mode.on:hover { background: color-mix(in srgb, var(--wbw-hot) 22%, transparent); }
+
+/* 「刷新用量」：只是重读一次数据，不该和「刷新窗口」长得一样。
+   做成纯文本按钮（去掉边框与底色），靠 hover 给出可点反馈。 */
+.wbw-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--wbw-muted);
+  padding: 6px 4px;
+}
+.wbw-btn-ghost:hover {
+  border-color: transparent;
+  background: transparent;
+  color: var(--wbw-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 
 /* 「刷新窗口」：主操作，用实心强调色；单卡的小按钮用描边，不抢进度条的视线 */
 .wbw-btn-refresh {
@@ -143,16 +188,22 @@ body {
   transform: none;
 }
 
+/* 每张卡都有「刷新额度」，是高频元素：用中性描边。
+   它若染成绿色，五张卡就有五处绿，主操作（刷新窗口）反而不显眼。 */
 .wbw-btn-mini {
   padding: 3px 9px;
   font-size: 11px;
   border-radius: 6px;
   white-space: nowrap;
-  color: var(--wbw-ok);
-  border-color: color-mix(in srgb, var(--wbw-ok) 40%, transparent);
+  color: var(--wbw-muted);
+  border-color: var(--wbw-line);
   background: transparent;
 }
-.wbw-btn-mini:hover { background: color-mix(in srgb, var(--wbw-ok) 12%, transparent); }
+.wbw-btn-mini:hover {
+  color: var(--wbw-fg);
+  border-color: color-mix(in srgb, var(--wbw-fg) 30%, transparent);
+  background: var(--wbw-soft);
+}
 .wbw-btn-mini:disabled { opacity: 0.6; cursor: default; }
 
 /* 卡片顶部右侧那组：刷新结论 + 单卡按钮。
@@ -182,9 +233,11 @@ body {
   border: 1px solid var(--wbw-line);
   background: var(--wbw-card);
 }
-.wbw-refresh-ok { color: var(--wbw-ok); }
-.wbw-refresh-warn { color: var(--wbw-hot); }
-.wbw-refresh-bad { color: var(--wbw-bad); }
+/* 刷新结论：成功用中性色 —— 它是「一切正常」，不需要被注意到；
+   真正需要看的是「仍被限流 / 失败」，那两种才上色。 */
+.wbw-refresh-ok { color: var(--wbw-muted); }
+.wbw-refresh-warn { color: var(--wbw-hot-text); }
+.wbw-refresh-bad { color: var(--wbw-bad-text); }
 .wbw-refresh-busy { color: var(--wbw-muted); }
 
 .wbw-note {
@@ -192,7 +245,7 @@ body {
   padding: 8px 11px;
   border-radius: 7px;
   font-size: 12px;
-  color: var(--wbw-bad);
+  color: var(--wbw-bad-text);
   background: color-mix(in srgb, var(--wbw-bad) 10%, transparent);
 }
 
@@ -307,20 +360,23 @@ body {
   100% { transform: scaleX(1); opacity: 0; }
 }
 
+/* 百分比是每张卡的主读数：用前景色，让数字靠字重与字号出头，不靠染色。
+   这样「剩余 71.7%」和「剩余 16.6%」的差别来自颜色对比 ——
+   一片绿里找橙色，远比一屏中性色里找橙色难。 */
 .wbw-pct {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   font-size: 13px;
   line-height: 1.2;
+  color: var(--wbw-fg);
   /* 右对齐到固定边界：0.0% 和 100.0% 的右边缘永远在一条线上 */
   min-width: 3.6em;
   text-align: right;
   white-space: nowrap;
 }
-.wbw-pct-left { color: var(--wbw-ok); }
 /* 危险色压在左边色之后：剩余不多时该是橙的，不是绿的 */
-.wbw-pct.hot { color: var(--wbw-hot); }
-.wbw-pct.full { color: var(--wbw-bad); }
+.wbw-pct.hot { color: var(--wbw-hot-text); }
+.wbw-pct.full { color: var(--wbw-bad-text); }
 .wbw-pct.wbw-muted { color: var(--wbw-muted); font-weight: 400; font-size: 12px; }
 
 /* 百分比旁边短暂标出这段增量，1.8 秒后淡掉 */
@@ -328,7 +384,8 @@ body {
   margin-left: 6px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--wbw-ok);
+  /* 中性色：增量是「提示」不是「状态」，不该额外染色 */
+  color: var(--wbw-muted);
   animation: wbw-delta-num 1.8s ease-out both;
 }
 @keyframes wbw-delta-num {
@@ -362,7 +419,7 @@ body {
   /* 数字不折行，但允许在放不下时整体换到下一行，而不是被省略号吃掉 */
   overflow-wrap: anywhere;
 }
-.wbw-warn .wbw-v { color: var(--wbw-bad); }
+.wbw-warn .wbw-v { color: var(--wbw-bad-text); }
 
 .wbw-muted { color: var(--wbw-muted); font-weight: 400; font-size: 12px; }
 
@@ -449,7 +506,7 @@ body {
 }
 .wbw-chart-toggle:hover { color: var(--wbw-fg); }
 .wbw-chart-toggle:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--wbw-ok) 70%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--wbw-fg) 55%, transparent);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -519,7 +576,9 @@ body {
   fill: none;
 }
 
-.wbw-chart-area { fill: color-mix(in srgb, var(--wbw-ok) 16%, transparent); }
+.wbw-chart-area { fill: color-mix(in srgb, var(--wbw-ok) 14%, transparent); }
+.wbw-chart-area.hot { fill: color-mix(in srgb, var(--wbw-hot) 11%, transparent); }
+.wbw-chart-area.full { fill: color-mix(in srgb, var(--wbw-bad) 11%, transparent); }
 
 .wbw-chart-line {
   stroke: var(--wbw-ok);
