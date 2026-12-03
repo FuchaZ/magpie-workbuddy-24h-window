@@ -701,6 +701,25 @@ body {
 .wbw-chart-plot.hot .wbw-chart-tip-key::before { background: var(--wbw-hot); }
 .wbw-chart-plot.full .wbw-chart-tip-key::before { background: var(--wbw-bad); }
 
+/* 第二行（积分）是次要信息：小一号、弱一档，
+   不让它和主读数（额度百分比）抢注意力。 */
+.wbw-chart-tip-sub {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--wbw-muted);
+}
+
+/* 积分的圆点用中性色：折线是绿/橙/红，再叠一个同色圆点会混淆
+   「这条线代表什么」。用灰点明确表示「另一项指标」。
+   这里必须带上 .wbw-chart-plot 前缀：上面那条「色系圆点」是
+   .wbw-chart-plot.hot .wbw-chart-tip-key::before，特异性更高，
+   不加前缀会被它盖掉（实测积分点也被染成了红/橙）。 */
+.wbw-chart-plot.hot .wbw-chart-tip-key-cred::before,
+.wbw-chart-plot.full .wbw-chart-tip-key-cred::before,
+.wbw-chart-plot .wbw-chart-tip-key-cred::before { background: var(--wbw-muted); }
+
+.wbw-chart-tip-sub b { color: var(--wbw-muted); font-weight: 600; }
+
 .wbw-chart-tip b {
   margin-left: auto;
   font-weight: 600;

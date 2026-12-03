@@ -590,6 +590,13 @@ console.log("\n=== 额度走势折线图 ===");
       const hit = findClass(node, "wbw-chart-hit")[0];
       check("悬停：命中区绑定了 mousemove", !!hit && !!hit.listeners.mousemove?.length);
       check("悬停：命中区绑定了 mouseleave", !!hit && !!hit.listeners.mouseleave?.length);
+      // 浮层里要同时有额度与积分两项（积分是后加的）
+      {
+        const tip = findClass(node, "wbw-chart-tip")[0];
+        const txt = flat(tip);
+        check("悬停：浮层含「已用积分」", txt.includes("已用积分"), txt.slice(0, 80));
+        check("悬停：浮层含额度项", /额度/.test(txt), txt.slice(0, 80));
+      }
     }
 
     // 各卡独立开合：点开一个，不能把别的也带开

@@ -524,7 +524,14 @@
     tipRow.append(tipKey);
     const tipVal = el("b", null, "");
     tipRow.append(tipVal);
-    tip.append(tipTime, tipRow);
+    // 积分：截至这一时刻累计用掉的积分。
+    // 与 token 不同，积分没有「剩余」的概念（额度是 token 的），
+    // 所以不论在哪个视角都显示「已用积分」。
+    const tipCredRow = el("div", "wbw-chart-tip-row wbw-chart-tip-sub");
+    tipCredRow.append(el("span", "wbw-chart-tip-key wbw-chart-tip-key-cred", "已用积分"));
+    const tipCred = el("b", null, "");
+    tipCredRow.append(tipCred);
+    tip.append(tipTime, tipRow, tipCredRow);
 
     // 横坐标 → 时刻：竖线要跟着鼠标走，不能吸附到采样点。
     //
@@ -565,6 +572,8 @@
       tipTime.textContent = fmtTime(t);
       const v = mode === "left" ? Math.max(0, 100 - p.pct) : p.pct;
       tipVal.textContent = v.toFixed(1) + "%";
+      // 积分缺失时显示「—」而不是 0：0 会被读成「这段时间没花积分」
+      tipCred.textContent = p.credits == null ? "—" : Number(p.credits).toFixed(2);
       tip.hidden = false;
       // 浮层跟随鼠标：水平方向贴着数据点、并且不越出容器；
       // 垂直方向优先放在曲线「上方」，上方空间不够时翻到下方 ——

@@ -191,16 +191,35 @@ export function seriesOf(rows, w, now = Date.now()) {
 
   const hits = (Array.isArray(rows) ? rows : [])
     .filter((r) => Number(r.status) === 200)
-    .map((r) => ({ t: Date.parse(r.t), v: (Number(r.in) || 0) + (Number(r.cache_read) || 0) + (Number(r.out) || 0) }))
+    .map((r) => ({
+      t: Date.parse(r.t),
+      v: (Number(r.in) || 0) + (Number(r.cache_read) || 0) + (Number(r.out) || 0),
+      // 积分按行取；缺失的记 null 而不是 0 —— 补 0 会让「用了多少积分」
+      // 凭空变小，看起来像少花了钱。实测当前账本 5241 行全有该字段。
+      c: typeof r.credits === "number" ? r.credits : null,
+    }))
     .filter((x) => Number.isFinite(x.t) && x.t >= start && x.t <= dataEnd)
     .sort((a, b) => a.t - b.t);
 
   const cap = w.cap || CAP;
-  const points = [{ t: start, used: 0, pct: 0 }];
+  // credits：累计积分。null 表示「这段时间里一行都没有积分字段」，
+  // 页面据此显示「—」而不是 0。
+  const points = [{ t: start, used: 0, pct: 0, credits: null }];
   let acc = 0;
+  let cred = 0;
+  let credSeen = false;
   for (const h of hits) {
     acc += h.v;
-    points.push({ t: h.t, used: acc, pct: (acc / cap) * 100 });
+    if (h.c !== null) {
+      cred += h.c;
+      credSeen = true;
+    }
+    points.push({
+      t: h.t,
+      used: acc,
+      pct: (acc / cap) * 100,
+      credits: credSeen ? Number(cred.toFixed(2)) : null,
+    });
   }
 
   // 已经足够短就不抽稀，保留全部真实点
@@ -224,11 +243,13 @@ function prune(list) {
       if (p.used > prev.used) {
         prev.used = p.used;
         prev.pct = p.pct;
+        prev.credits = p.credits;
       }
       continue;
     }
     if (prev && p.used < prev.used) {
-      out.push({ t: p.t, used: prev.used, pct: prev.pct });
+      // 脏数据里的负 token 不该让曲线回头；积分同理跟着前一个点走
+      out.push({ t: p.t, used: prev.used, pct: prev.pct, credits: prev.credits });
       continue;
     }
     out.push(p);
