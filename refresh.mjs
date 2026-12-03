@@ -37,17 +37,38 @@ const DEFAULT_GATEWAY = "http://127.0.0.1:3425";
 // 后两种都换成 127.0.0.1 —— 我们要连的是本机。
 export function gatewayUrl() {
   const explicit = String(process.env.MAGPIE_GATEWAY_URL || "").trim();
-  if (explicit) return explicit.replace(/\/+$/, "");
+  if (explicit) {
+    // 只接受 http(s) 的合法 URL。这里把值原样交给 fetch 之前先筛一遍：
+    // 手滑写成 `htp://…` 只会得到一句 fetch 内部的 TypeError，而
+    // `javascript:alert(1)` 之类更不该被当成地址。
+    const ok = /^https?:\/\//i.test(explicit);
+    if (ok) {
+      try {
+        const u = new URL(explicit);
+        if (u.port === "" || isPort(u.port)) return explicit.replace(/\/+$/, "");
+      } catch {}
+    }
+    return DEFAULT_GATEWAY;
+  }
 
   const file = firstFile("gateway.json");
   if (file) {
     try {
       const addr = String(JSON.parse(readFileSync(file, "utf8"))?.addr || "").trim();
-      const port = /(\d+)\s*$/.exec(addr)?.[1];
-      if (port) return `http://127.0.0.1:${port}`;
+      // 只认「末尾是 :端口」的写法。旧正则 `/(\d+)\s*$/` 会把 "1.2.3.4"
+      // 解析成端口 4、"myhost123" 解析成端口 123，然后连到一个鬼地址上。
+      const m = /(?:\[[^\]]*\]|[^:]+):(\d{1,5})\s*$/.exec(addr);
+      const port = m?.[1];
+      if (port && isPort(port)) return `http://127.0.0.1:${port}`;
     } catch {}
   }
   return DEFAULT_GATEWAY;
+}
+
+// 端口必须落在 1–65535。`:0` 与 `70000` 都不是能连的地址。
+function isPort(p) {
+  const n = Number(p);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 && String(n) === String(p);
 }
 
 // 把账号名放进 HTTP 头：头字段只能装 ISO-8859-1，中文账号必须百分号编码。
@@ -122,9 +143,16 @@ export async function refreshAccount(name, opts = {}) {
     env = JSON.parse(text);
   } catch {}
 
+  // 文案统一截断。upstream 的错误体可能很大（实测 10MB 的错误页），而这段
+  // 文案会被写进 data.js 与状态文件，再被页面渲染 —— 不截断等于把整块内容
+  // 搬来搬去。`env.error.message` 与裸响应体走同一条规则，不留缺口。
+  const clip = (s) => String(s ?? "").slice(0, 300);
+  const pickMessage = () =>
+    clip(env?.error?.message || env?.message || text) || res.statusText;
+
   // 429：官方额度/频率限制。文案里有 reset 时刻，直接交给 window.mjs 的解析器。
   if (res.status === 429) {
-    const message = env?.error?.message || text.slice(0, 300) || res.statusText;
+    const message = pickMessage();
     const e = resetOf({ err: message });
     return {
       name,
@@ -139,7 +167,7 @@ export async function refreshAccount(name, opts = {}) {
   }
 
   if (!res.ok) {
-    const message = env?.error?.message || env?.message || text.slice(0, 300) || res.statusText;
+    const message = pickMessage();
     return {
       name,
       ok: false,

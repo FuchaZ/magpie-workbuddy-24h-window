@@ -9,6 +9,7 @@
   const $ = (id) => document.getElementById(id);
   let timer = null;
   let loadingScript = false;
+  let loadingSince = 0;
 
   // ---- 一键刷新 ----
   // 页面发不了网络请求（CSP connect-src 'none'），所以「刷额度」只是往插件
@@ -154,15 +155,43 @@
   }
 
   function startQuickPoll() {
-    quickPollLeft = 24; // 24 次 × 5 秒 = 最多盯 2 分钟
+    // 与 BUSY_MAX_MS 对齐：轮询必须活到兜底释放的那一刻，否则就是
+    // 「轮询先停、兜底还没到」的两分钟盲区，按钮会一直卡着。
+    quickPollLeft = Math.ceil(BUSY_MAX_MS / 5000) + 2; // 3 分钟兜底 + 一点余量
     if (quickPoll) return;
     quickPoll = setInterval(() => {
+      // 先兜底：宿主可能完全没回音，render() 也就从没被调用过，
+      // 这种情况下只有这里能把 busy 释放掉。
+      sweepBusy();
       if (quickPollLeft-- <= 0 || !busy.size) {
         stopQuickPoll();
         return;
       }
       load(true);
     }, 5000);
+  }
+
+  // 兜底释放「忙」态。
+  //
+  // busy 平时只在 render() 里清，而 render() 只有 data.js 成功加载时才被调用。
+  // 如果宿主一直没回音（没开、被重载后没恢复、或结果写失败），轮询到点会自己
+  // 停掉，此后没有任何东西再调 render —— busy 就永远留着，「刷新窗口」按钮
+  // 永久 disabled、文案卡在「刷新窗口中…」，用户只能重开页面。
+  // 所以让轮询每轮先按 BUSY_MAX_MS 兜底一次；哪怕 render() 一次都没成功过，
+  // 这里也能把按钮放开。
+  function sweepBusy() {
+    const now = Date.now();
+    let changed = false;
+    for (const [target, mine] of [...busy.entries()]) {
+      if (now - mine.at > BUSY_MAX_MS) {
+        busy.delete(target);
+        changed = true;
+      }
+    }
+    if (changed) {
+      paintRefreshButtons();
+      if (currentData) render(currentData);
+    }
   }
 
   function stopQuickPoll() {
@@ -452,8 +481,15 @@
   // silent：短轮询期间宿主可能正在重载（写 options 会重载它），
   // 这时取不到 data.js 是正常的，不该在页面上闪一条红字。
   function load(silent) {
-    if (loadingScript) return;
+    const t = Date.now();
+    // 自愈：某些 WebView 在 CSP 拦截、页面被销毁或宿主突然退出时，插入的
+    // <script> 既不触发 onload 也不触发 onerror。那样 loadingScript 会永远
+    // 停在 true，之后 30 秒轮询、切回页面、两个刷新按钮全都插不进 script，
+    // 页面就静默失效了 —— 而页面上不会有任何提示（提示都写在事件回调里）。
+    // 超过 8 秒没结果就当作上次那次没发生，放行这一次。
+    if (loadingScript && t - loadingSince < 8000) return;
     loadingScript = true;
+    loadingSince = t;
     let failed = false;
     const old = document.getElementById("wbw-data");
     if (old) old.remove();

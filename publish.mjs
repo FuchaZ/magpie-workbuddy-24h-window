@@ -10,12 +10,11 @@
 //   宿主  每 tick 读一次（refresh.mjs / options.mjs）→ 发请求 → 结果写进 data.js
 //
 // data.js 里带一个时间戳；页面每次重新加载它（重新插入 <script>）就能刷新。
-import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { snapshot } from "./snapshot.mjs";
 import { refreshMany, gatewayUrl } from "./refresh.mjs";
-import { readSignal, readState, writeState, wasInterrupted } from "./options.mjs";
+import { readSignal, readState, writeState, wasInterrupted, writeFileAtomic } from "./options.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DATA_FILE = join(HERE, "page", "data.js");
@@ -74,7 +73,8 @@ export function publish() {
   }
   try {
     const body = `// 由宿主生成，请勿手改。${new Date().toISOString()}\nwindow.__WB24H__ = ${JSON.stringify(payload(data))};\n`;
-    writeFileSync(DATA_FILE, body, "utf8");
+    // 原子写：页面随时可能用 <script src> 读这个文件，读到半截就会解析失败
+    writeFileAtomic(DATA_FILE, body);
     lastWrite = Date.now();
     lastErr = "";
     return { ok: true, at: lastWrite, accounts: data.accounts.length };
@@ -119,9 +119,27 @@ export async function consumeRefresh(opts = {}) {
 
     // 先把「处理中」写进状态文件：宿主万一在这一轮里重启，重启后也能认出
     // 这个 id 已经处理过，不会又发一遍（宁可少发，不可重复扣额度）。
-    writeState({ handled: sig.id, target, at: startedAt, startedAt, results: [] });
-    // 页面马上能看到「正在刷新…」
+    //
+    // 这一步写不进去就不能发请求：状态文件是跨进程去重的唯一凭据，写失败
+    // 意味着宿主一旦在请求途中重启，重启后会把同一个 id 再发一遍 —— 那是
+    // 实打实的重复扣额度。所以失败时会话内放弃这一轮，并把原因给页面看。
+    const begun = writeState({ handled: sig.id, target, at: startedAt, startedAt, results: [] });
     lastRun = { id: sig.id, target, at: sig.at, startedAt, finishedAt: 0, results: [] };
+    if (!begun.ok) {
+      const finishedAt = Date.now();
+      const results = [
+        {
+          name: sig.target,
+          ok: false,
+          kind: "error",
+          error: `无法写入刷新状态（${begun.error}），为避免重复扣额度，这一轮没有发请求。`,
+        },
+      ];
+      lastRun = { id: sig.id, target, at: sig.at, startedAt, finishedAt, results };
+      publish();
+      return lastRun;
+    }
+    // 页面马上能看到「正在刷新…」
     publish();
 
     let results;

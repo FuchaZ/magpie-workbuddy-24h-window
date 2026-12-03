@@ -1,6 +1,12 @@
 # 运行时产物：宿主每次启动都会重写，不进仓库
 page/data.js
 
+# 宿主的状态文件：记「这个 refreshId 已经处理过」，放在 plugins.json 旁边；
+# 找不到 plugins.json 时会退到插件目录（见 options.mjs 的 stateFile），
+# 那种情况下同样不该进仓库。*.tmp 是原子写（tmp + rename）的中间文件。
+.wb24h-window-state.json
+*.tmp
+
 # 依赖与系统文件
 node_modules/
 .DS_Store

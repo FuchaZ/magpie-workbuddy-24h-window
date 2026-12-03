@@ -20,9 +20,11 @@
     "verify": "node verify.mjs",
     "smoke": "node smoke.mjs",
     "refresh-once": "node refresh-once.mjs",
-    "test": "node test-window.mjs && node test-refresh.mjs",
+    "test": "node test-window.mjs && node test-refresh.mjs && node render-check.mjs",
+    "test:window": "node test-window.mjs",
     "test:refresh": "node test-refresh.mjs",
-    "test:render": "node render-check.mjs"
+    "test:render": "node render-check.mjs",
+    "test:render:live": "node render-check.mjs --live"
   },
   "keywords": [
     "opencode",

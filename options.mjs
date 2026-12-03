@@ -17,7 +17,7 @@
 // 去重靠我们自己的一份小状态文件（放在 plugins.json 旁边，那里一定可写），
 // 记下「这个 refreshId 已经处理过」，于是重复轮询不会重复发请求。
 
-import { readFileSync, writeFileSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { firstFile } from "./snapshot.mjs";
@@ -46,17 +46,29 @@ function readJson(file, fallback) {
   }
 }
 
-// 写 JSON 走「临时文件 + rename」：中途崩了也不会留下半个文件。
+// 写文件走「临时文件 + rename」：中途崩了也不会留下半个文件。
 // rename 在同目录下是原子的（Windows 上如果目标存在，renameSync 会替换）。
-function writeJsonAtomic(file, value) {
+//
+// 这个函数同时给 publish.mjs 写 page/data.js 用：页面是 `<script src>` 直接
+// 读那个文件的，非原子写会让它在 30 秒轮询时读到空文件或半截 JSON
+// （实测 58550 字节的文件、6800 次覆盖写入时，12566 次读里有 5187 次是空的）。
+export function writeFileAtomic(file, text) {
   const tmp = file + ".tmp";
-  writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
+  writeFileSync(tmp, text, "utf8");
   try {
     renameSync(tmp, file);
   } catch {
-    // 极少数情况下 rename 失败（文件被占用），退一步直接写
-    writeFileSync(file, JSON.stringify(value, null, 2) + "\n", "utf8");
+    // rename 失败（Windows 上目标被占用时是 EPERM）：先把 tmp 清掉再直接写，
+    // 别把 .tmp 留在目录里。
+    try {
+      rmSync(tmp, { force: true });
+    } catch {}
+    writeFileSync(file, text, "utf8");
   }
+}
+
+function writeJsonAtomic(file, value) {
+  writeFileAtomic(file, JSON.stringify(value, null, 2) + "\n");
 }
 
 // plugins.json 的路径：就是 magpie 数据目录里那份

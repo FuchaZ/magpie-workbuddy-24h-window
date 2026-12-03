@@ -99,6 +99,28 @@ export function accountOrder() {
   return m;
 }
 
+// 账本行的统一解析与过滤。
+//
+// 抽出来是给 verify.mjs 共用的：那边原先自己抄了一份同样的过滤链，两边的
+// 时间窗一个写字面量 `2 * 24 * 3600 * 1000`、一个写 `READ_LIMIT = 2 * SPAN`，
+// 改 SPAN 时只有一边会跟着动，核对结果就会悄悄分歧。
+//
+// 返回 null 表示「这行与我们无关」，调用方直接跳过。
+export function parseLedgerLine(line, now = Date.now(), limit = READ_LIMIT) {
+  if (!line || line.indexOf("deepseek-v4.1-flash") < 0) return null;
+  let r;
+  try {
+    r = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (r.provider !== "workbuddy") return null;
+  if (!isModel(r.model)) return null;
+  const t = Date.parse(r.t);
+  if (!Number.isFinite(t) || t < now - limit) return null;
+  return r;
+}
+
 export function readLedger() {
   const p = firstFile("usage.jsonl");
   if (!p) return { file: null, rows: [] };
@@ -111,20 +133,25 @@ export function readLedger() {
     return { file: p, rows: [] };
   }
   for (const line of text.split("\n")) {
-    if (!line || line.indexOf("deepseek-v4.1-flash") < 0) continue;
-    let r;
-    try {
-      r = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (r.provider !== "workbuddy") continue;
-    if (!isModel(r.model)) continue;
-    const t = Date.parse(r.t);
-    if (!Number.isFinite(t) || t < now - READ_LIMIT) continue;
-    rows.push(r);
+    const r = parseLedgerLine(line, now);
+    if (r) rows.push(r);
   }
   return { file: p, rows };
+}
+
+// 一个窗口内的成功请求。窗口是**左闭右开** [start, end)。
+//
+// 「右开」不是随手选的：windowOf 的语义就是「窗口撑到 end 就翻篇」，所以
+// 正好落在 end 上的那条请求属于下一个窗口。此前 verify.mjs 用 `t <= end`、
+// snapshot.mjs 用 `t < end`，同一条用量在两处会得出相反的结论（一处算进
+// credits、一处不算）。
+export function rowsInWindow(rows, w) {
+  if (!w) return [];
+  return rows.filter((r) => {
+    if (Number(r.status) !== 200) return false;
+    const t = Date.parse(r.t);
+    return Number.isFinite(t) && t >= w.start && t < w.end;
+  });
 }
 
 export function snapshot() {
@@ -154,15 +181,11 @@ export function snapshot() {
     // ended 的窗口表示「上一次已重置、还没开始用」，没有当前窗口的积分可算。
     let credits = 0;
     let creditsKnown = false;
-    if (w && !w.ended) {
-      for (const r of rows) {
-        if (Number(r.status) !== 200) continue;
-        const t = Date.parse(r.t);
-        if (!Number.isFinite(t) || t < w.start || t >= w.end) continue;
-        if (typeof r.credits === "number") {
-          credits += r.credits;
-          creditsKnown = true;
-        }
+    const inWin = w && !w.ended ? rowsInWindow(rows, w) : [];
+    for (const r of inWin) {
+      if (typeof r.credits === "number") {
+        credits += r.credits;
+        creditsKnown = true;
       }
     }
     out.push({
@@ -184,7 +207,9 @@ export function snapshot() {
             credits: creditsKnown ? Number(credits.toFixed(2)) : null,
           }
         : null,
-      calls: rows.filter((r) => Number(r.status) === 200).length,
+      // calls 也只数当前窗口里的成功请求。此前统计的是「账本里全部 200」，
+      // 会把上一窗口的调用也带上（账本窗口是 48 小时，够装下两个窗口）。
+      calls: inWin.length,
     });
   }
   // 与 magpie 供应商页保持同一顺序：首选（first）永远排最前，其余按 order，

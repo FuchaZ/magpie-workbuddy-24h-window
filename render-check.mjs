@@ -1,11 +1,148 @@
-// render-check.mjs —— 用最小 DOM 桩原样执行 page/app.js，再用真实 data.js
-// 渲染每张卡片，检查：字段齐全、没有省略号、两种模式都对。
-import { readFileSync } from "node:fs";
+// render-check.mjs —— 用最小 DOM 桩原样执行 page/app.js，再渲染每张卡片，
+// 检查：字段齐全、没有省略号、两种模式都对。
+//
+// 数据来源默认是**内置 fixture**，不读 page/data.js。
+//
+// 为什么改：page/data.js 是宿主生成的运行时产物（已在 .gitignore 里），
+// 全新 clone 里根本没有这个文件；而留在工作区的那份是某次运行时留下的
+// 快照，`now` 停在当时。用真实时钟去渲染一份几天前的快照，所有窗口的
+// end 都已过去，卡片全被判成「已重置」，增量动画那几条断言必然失败 ——
+// 失败的原因不在 app.js，而在「拿过期数据当输入」。
+//
+// 所以这里：
+//   1. 自己造一份结构完整的 fixture（用 windowOf 真算，口径与生产一致）；
+//   2. 把沙箱里的 Date.now 冻结到 fixture 的 now，让渲染结果只取决于输入；
+//   3. 想拿真实快照回归时加 --live，会读 data.js 并把时钟冻结到它的 now。
+import { readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { windowOf, CAP, SPAN } from "./window.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const LIVE = process.argv.includes("--live");
+
+// ---- fixture -------------------------------------------------------------
+// 覆盖四种形态，页面里每一条分支都要有账号走到：
+//   正常进行中 / 已限流（refused）/ 已重置（ended）/ 完全没有窗口
+const H = 3600e3;
+const zoned = (ms) => {
+  const d = new Date(ms + 8 * H);
+  const p = (x) => String(x).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+};
+const iso = (ms) => new Date(ms).toISOString();
+const ok200 = (t, tok, credits) => ({
+  t: iso(t),
+  status: 200,
+  in: tok,
+  cache_read: 0,
+  out: 0,
+  credits,
+});
+
+function fixture() {
+  const now = Date.parse("2026-12-01T20:00:00+08:00");
+  const defs = [
+    // 正常进行中，用掉约 45%
+    { name: "浮槎.Z", known: true, order: 1, first: false, rows: [ok200(now - 6 * H, 9e7, 183.4)] },
+    // 已限流：429 点名的 reset 还在 2 小时后
+    {
+      name: "166****2114",
+      known: true,
+      order: 2,
+      first: false,
+      rows: [
+        ok200(now - 10 * H, 4e7, 80.2),
+        { t: iso(now - 1 * H), status: 429, err: `将在 ${zoned(now + 2 * H)} UTC+8 重置` },
+      ],
+    },
+    // 已重置：429 的 reset 已经过去，之后没有新请求
+    {
+      name: "@",
+      known: true,
+      order: 3,
+      first: true,
+      rows: [
+        ok200(now - 20 * H, 6e7, 120),
+        { t: iso(now - 18 * H), status: 429, err: `将在 ${zoned(now - 16 * H)} UTC+8 重置` },
+      ],
+    },
+    // 登录表里有、但 24h 内没有成功调用
+    { name: "@@@@", known: true, order: 4, first: false, rows: [] },
+    // 用量很小：增量动画那条断言要一个「能涨 2% 也不会顶到 100%」的账号
+    { name: "177****9414", known: true, order: 5, first: false, rows: [ok200(now - 2 * H, 2e6, 4.1)] },
+  ];
+
+  const accounts = defs.map((d) => {
+    const w = windowOf(d.rows, now);
+    const credits = w && !w.ended
+      ? d.rows.filter((r) => Number(r.status) === 200 && Date.parse(r.t) >= w.start && Date.parse(r.t) < w.end)
+          .reduce((s, r) => s + (typeof r.credits === "number" ? r.credits : 0), 0)
+      : null;
+    return {
+      name: d.name,
+      key: d.known ? "workbuddy" : "",
+      known: d.known,
+      order: d.order,
+      first: d.first,
+      window: w
+        ? {
+            start: w.start,
+            end: w.end,
+            used: w.used,
+            cap: w.cap,
+            pct: w.pct,
+            left: w.left,
+            refused: w.refused,
+            ended: !!w.ended,
+            credits: credits == null ? null : Number(credits.toFixed(2)),
+          }
+        : null,
+      calls: w && !w.ended
+        ? d.rows.filter((r) => Number(r.status) === 200 && Date.parse(r.t) >= w.start && Date.parse(r.t) < w.end).length
+        : 0,
+    };
+  });
+
+  return {
+    now,
+    cap: CAP,
+    span: SPAN,
+    accountsFile: "(fixture)/plugin-auth.json",
+    ledgerFile: "(fixture)/usage.jsonl",
+    accounts,
+    refresh: {
+      gateway: "http://127.0.0.1:3425",
+      running: false,
+      last: { id: "", target: "", at: 0, startedAt: 0, finishedAt: 0, results: [] },
+      interrupted: null,
+    },
+  };
+}
+
+// ---- 取数据 --------------------------------------------------------------
+let data;
+const dataFile = join(HERE, "page", "data.js");
+if (LIVE) {
+  if (!existsSync(dataFile)) {
+    console.error("✗ --live 需要 page/data.js，但文件不存在。先让宿主跑一次 publish()。");
+    process.exit(1);
+  }
+  const text = readFileSync(dataFile, "utf8");
+  const m = /window\.__WB24H__ = (\{.*\});/s.exec(text);
+  if (!m) {
+    console.error("✗ page/data.js 里没有 window.__WB24H__ = {...};");
+    process.exit(1);
+  }
+  data = JSON.parse(m[1]);
+} else {
+  data = fixture();
+}
+// 渲染结果只应取决于输入，而不是「今天几号」：把时钟冻结到快照的时刻。
+// clockSkew 是给健壮性测试用的拨杆（推进「现在」去验证超时兜底），默认 0。
+let clockSkew = 0;
+const FROZEN = Number(data.now) || Date.now();
 
 const makeEl = (tag) => ({
   tagName: tag,
@@ -48,6 +185,14 @@ window.window = window;
 const sandbox = {
   document,
   window,
+  // 冻结时钟：渲染只应取决于输入数据，而不是「今天几号」。
+  // 不冻结的话，一份几天前的快照会让所有窗口的 end 都变成过去时，
+  // 卡片全被判成「已重置」，增量断言随之失败 —— 那是测输入，不是测代码。
+  Date: class extends Date {
+    static now() {
+      return FROZEN + clockSkew;
+    }
+  },
   localStorage: {
     getItem: (k) => (k in store ? store[k] : null),
     setItem: (k, v) => {
@@ -86,9 +231,6 @@ if (!R) {
   console.error("✗ app.js 没有暴露 window.__WB24H_RENDER__");
   process.exit(1);
 }
-
-const dataText = readFileSync(join(HERE, "page", "data.js"), "utf8");
-const data = JSON.parse(/window\.__WB24H__ = (\{.*\});/s.exec(dataText)[1]);
 
 const flat = (n) => {
   if (!n) return "";
@@ -178,7 +320,11 @@ for (const a of data.accounts) {
   const hidden = !text.includes(a.name) && text.includes(R.dots(a.name));
   check(`${a.name} 已打码`, hidden, `text=${text.slice(0, 60)}`);
   const vs = values(node);
-  check(`  ${a.name} 数字仍可见`, vs.length === 6 && vs.some((v) => /\d/.test(String(v))));
+  // 没有窗口的账号本来就没有数值格（页面上只有一句「无进行中窗口」），
+  // 不该拿「6 格且含数字」去要求它。
+  if (a.window) {
+    check(`  ${a.name} 数字仍可见`, vs.length === 6 && vs.some((v) => /\d/.test(String(v))));
+  }
 }
 R.masked = false;
 console.log("\n=== 打码：关闭 ===");
@@ -282,6 +428,57 @@ console.log("\n=== 可见性 ===");
   R.onShown();
   check("再次回来只有一个计时器", intervals.size === 1, `计时器数 ${intervals.size}`);
   check("未知状态前后计时器没有泄漏", intervals.size <= before + 1, `${before} -> ${intervals.size}`);
+}
+
+// ---- 健壮性：两处「会永久卡死」的自愈 ----
+// 这两条都不是渲染正确性，而是「页面会不会静默失效」：
+//   1) data.js 的 <script> 既不 onload 也不 onerror（CSP 拦截、页面被销毁、
+//      宿主突然退出）时，loadingScript 不能永远停在 true —— 否则此后 30 秒
+//      轮询、切回页面、两个刷新按钮全都插不进 script，页面再无反应。
+//   2) 宿主一直没回音时，忙态不能永远留在按钮上 —— 否则「刷新窗口」永久
+//      disabled，用户只能重开页面。
+console.log("\n=== 健壮性：卡死自愈 ===");
+{
+  const heads = () => document.head.children.filter((s) => s && s.tagName === "script" && s.src);
+
+  // 1) loadingScript 自愈
+  // 注意：前面的可见性测试已经触发过 load，而沙箱里的 <script> 不会真的
+  // 加载，所以 onload/onerror 都没发生 —— loadingScript 此刻仍是 true。
+  // 正因如此才要先把它推过 8 秒保护窗，才能干净地测「放行」。
+  clockSkew += 20000; // 远超 8 秒：让上一次悬着的 load 过期
+  R.onShown();
+  const n1 = heads().length;
+
+  clockSkew += 2000; // 距上次 2 秒：超过去抖的 1.5 秒，但仍在 8 秒保护窗内
+  R.onShown();
+  check("上一条 script 悬着时，重复 load 被拦下", heads().length === n1, `count=${heads().length}`);
+
+  clockSkew += 10000; // 距首次 load 已 12 秒 > 8 秒
+  R.onShown();
+  check("超过 8 秒自动放行（不再永久卡死）", heads().length === n1 + 1, `count=${heads().length}`);
+
+  // 2) 忙态兜底释放
+  const sent = [];
+  sandbox.magpie = { options: { get: async () => ({}), set: async (o) => sent.push(o) } };
+  R.clearBusy();
+  R.render(data);
+  await R.requestRefresh("*");
+  check("提交刷新后进入忙态", R.busy.includes("*"), JSON.stringify(R.busy));
+
+  const qp = [...intervals.entries()].find(([, v]) => v.ms === 5000);
+  check("启动了点完后的短轮询", !!qp, `intervals=${intervals.size}`);
+  if (qp) {
+    const [qpId, entry] = qp;
+    // 宿主完全没回音：把时钟一路推过 BUSY_MAX_MS（3 分钟）
+    for (let i = 0; i < 45 && intervals.has(qpId); i++) {
+      clockSkew += 5000;
+      entry.fn();
+    }
+    check("超过 3 分钟后台自动释放忙态", !R.busy.includes("*"), JSON.stringify(R.busy));
+    const btn = document.getElementById("refreshAll");
+    check("「刷新窗口」按钮恢复可点", btn.disabled === false, `disabled=${btn.disabled}`);
+  }
+  delete sandbox.magpie;
 }
 
 console.log(`\n结果：${ok} 通过，${bad} 失败`);

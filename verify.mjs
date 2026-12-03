@@ -6,9 +6,14 @@
 //   LEDGER=/path/to/usage.jsonl node verify.mjs
 //
 // 也可以在别的目录跑，只要给出路径。
+//
+// 解析与过滤全部走 snapshot.mjs 的 parseLedgerLine / rowsInWindow：这两处
+// 原先各抄了一份，时间窗与窗口边界（`>` 还是 `>=`）都对不上，同一条用量在
+// 页面和这里会得出相反的结论。现在只有一个实现。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { windowOf, isModel, CAP } from "./window.mjs";
+import { windowOf, CAP } from "./window.mjs";
+import { parseLedgerLine, rowsInWindow } from "./snapshot.mjs";
 
 const LEDGER = process.argv[2] || process.env.LEDGER || resolve(process.cwd(), "usage.jsonl");
 const now = process.env.NOW ? Date.parse(process.env.NOW) : Date.now();
@@ -24,18 +29,8 @@ try {
 
 const rows = [];
 for (const line of text.split("\n")) {
-  if (!line || line.indexOf("deepseek-v4.1-flash") < 0) continue;
-  let r;
-  try {
-    r = JSON.parse(line);
-  } catch {
-    continue;
-  }
-  if (r.provider !== "workbuddy") continue;
-  if (!isModel(r.model)) continue;
-  const t = Date.parse(r.t);
-  if (!Number.isFinite(t) || t < now - 2 * 24 * 3600 * 1000) continue;
-  rows.push(r);
+  const r = parseLedgerLine(line, now);
+  if (r) rows.push(r);
 }
 
 const byAcct = new Map();
@@ -64,15 +59,16 @@ for (const [acct, rs] of [...byAcct.entries()].sort((a, b) => b[1].length - a[1]
     console.log(pad(acct, 16) + "（无进行中的窗口）");
     continue;
   }
+  // ended 的窗口没有当前窗口的积分 —— 此前少了这个守卫，会打出
+  // 「已用 0 / 积分 415.56」这种自相矛盾的两列。
   let credits = 0;
   let known = false;
-  for (const r of rs) {
-    if (Number(r.status) !== 200) continue;
-    const t = Date.parse(r.t);
-    if (!Number.isFinite(t) || t < win.start || t > win.end) continue;
-    if (typeof r.credits === "number") {
-      credits += r.credits;
-      known = true;
+  if (!win.ended) {
+    for (const r of rowsInWindow(rs, win)) {
+      if (typeof r.credits === "number") {
+        credits += r.credits;
+        known = true;
+      }
     }
   }
   console.log(
@@ -82,6 +78,6 @@ for (const [acct, rs] of [...byAcct.entries()].sort((a, b) => b[1].length - a[1]
       pad(win.used.toLocaleString(), 15) +
       pad(win.pct.toFixed(1) + "%", 8) +
       pad(known ? credits.toFixed(2) : "—", 11) +
-      (win.refused ? "已限流" : "")
+      (win.refused ? "已限流" : win.ended ? "已重置" : "")
   );
 }
