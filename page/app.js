@@ -303,12 +303,13 @@
     for (const n of chartNodes) {
       n.wrap.classList.toggle("collapsed", !open);
       n.toggle.setAttribute("aria-expanded", open ? "true" : "false");
-      // 展开时才真正算路径：收起状态一致保持空 body
+      // 展开时才真正算路径；画过之后收起只做 CSS 隐藏，再展开不必重算
       if (open && n.paint) n.paint();
     }
   }
 
-  // 折线图按需绘制：收起时完全不生成 SVG，免得每 30 秒轮询都白算一遍路径。
+  // 折线图按需绘制：首次渲染时若收起，不生成 SVG，免得每 30 秒轮询都白算
+  // 一遍路径；展开过之后就保留，收起只做 CSS 隐藏，反复开合不必重算。
   // 每次 render 都会重建整个列表，所以「画过没有」记在闭包里就够。
   function chartBlock(acc, w, ended, toneCls) {
     const wrap = el("div", "wbw-chart" + (chartOpen ? "" : " collapsed"));
